@@ -801,62 +801,23 @@ export function TrainingRoomStage({ onExit }: TrainingRoomStageProps) {
       {selectedStation === 'projector' && (
         <aside
           data-testid="projector-panel"
-          className="absolute z-30 flex flex-col overflow-hidden rounded-2xl border border-white/12 bg-[#060b12]/96 shadow-[0_24px_60px_rgba(0,0,0,0.55)] backdrop-blur-2xl
-                     inset-x-2 bottom-[8.4rem] max-h-[58dvh]
-                     sm:inset-x-auto sm:right-6 sm:top-24 sm:bottom-auto sm:max-h-none sm:h-[min(74dvh,620px)] sm:w-[440px]"
+          className="absolute z-30 flex flex-col overflow-hidden rounded-2xl border border-white/12 bg-[#05070b]/97 shadow-[0_24px_60px_rgba(0,0,0,0.6)] backdrop-blur-2xl
+                     inset-x-2 top-[calc(env(safe-area-inset-top)+4.4rem)] bottom-[8.4rem]
+                     sm:inset-x-auto sm:right-5 sm:top-20 sm:bottom-auto sm:h-[min(82dvh,700px)] sm:w-[min(94vw,560px)]"
         >
-          <div className="flex items-center justify-between border-b border-white/10 px-3 py-2">
-            <div className="flex items-center gap-2">
-              <Film className="h-3.5 w-3.5 text-cyan-300" />
-              <span className="text-[11px] font-bold tracking-[0.16em] text-slate-200">
-                PROJECTION
-              </span>
-            </div>
-            <button
-              type="button"
-              aria-label="Close projection console"
-              onClick={() => setTrainingState({ selectedStation: null })}
-              className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/10 bg-white/5 text-slate-300"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
-
-          <div className="flex items-center gap-1.5 px-3 py-2">
-            <button
-              type="button"
-              role="switch"
-              aria-checked={roomLightMode === 'classroom'}
-              aria-label="Room Ambient Light"
-              data-testid="projector-light-toggle"
-              onClick={() =>
-                setTrainingState({
-                  roomLightMode: roomLightMode === 'cinema' ? 'classroom' : 'cinema',
-                })
-              }
-              className="flex shrink-0 items-center gap-1.5 rounded-lg border border-white/12 bg-white/5 px-2 py-1.5 text-[11px] font-semibold text-slate-200"
-            >
-              <Lightbulb className="h-3.5 w-3.5 text-amber-300" />
-              {roomLightMode === 'cinema' ? 'Cinema' : 'Classroom'}
-            </button>
-            <span className="min-w-0 flex-1 truncate text-[11px] font-medium text-slate-300">
-              {activeVideo ? activeVideo.title : lesson?.title ?? 'No video loaded'}
-            </span>
-            <button
-              type="button"
-              data-testid="projector-load-video"
-              aria-label="Load Video / URL"
-              onClick={() => setIsLoadModalOpen(true)}
-              className="flex shrink-0 items-center gap-1.5 rounded-lg border border-white/12 bg-white/5 px-2 py-1.5 text-[11px] font-semibold text-slate-200"
-            >
-              <Film className="h-3.5 w-3.5 text-cyan-300" />
-              Load
-            </button>
-          </div>
+          <button
+            type="button"
+            aria-label="Close projection console"
+            data-testid="projector-close"
+            onClick={() => setTrainingState({ selectedStation: null })}
+            className="absolute right-2 top-2 z-20 flex h-8 w-8 items-center justify-center rounded-full border border-white/15 bg-black/55 text-slate-100 backdrop-blur-md"
+          >
+            <X className="h-4 w-4" />
+          </button>
 
           <div className="min-h-0 flex-1 overflow-hidden">
             {isVideoConsoleOpen ? (
-              <div className="relative h-full min-h-[260px] w-full">
+              <div className="relative h-full min-h-[300px] w-full">
                 {activeVideo ? (
                   <ProjectionScreen
                     source={activeVideo}
