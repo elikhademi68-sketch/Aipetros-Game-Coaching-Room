@@ -75,6 +75,18 @@ interface TrainingRoomStageProps {
 
 const LANGUAGE = 'en';
 
+/**
+ * The gamepad app always expects a sequence per platform. A lesson without
+ * controller drills has none, so it gets an empty timeline instead of undefined.
+ */
+const EMPTY_SEQUENCE: TrainingSequence = { title: '', duration_ms: 0, events: [] };
+const EMPTY_SEQUENCES: Record<DeviceType, TrainingSequence> = {
+  ps5: EMPTY_SEQUENCE,
+  xbox: EMPTY_SEQUENCE,
+  pc: EMPTY_SEQUENCE,
+  ipad: EMPTY_SEQUENCE,
+};
+
 const DEFAULT_MODELS: Partial<Record<DeviceType, DeviceModelUrls>> = {
   ps5: { deviceGlbUrl: '/models/ps5-dualsense-rigged.glb' },
   xbox: { deviceGlbUrl: '/models/xbox-controller-rigged.glb' },
@@ -975,7 +987,7 @@ export function TrainingRoomStage({ onExit }: TrainingRoomStageProps) {
           <ControllerTrainerStage
             initialDevice={platform}
             initialMode={controllerState.mode}
-            sequences={sequences}
+            sequences={sequences ?? EMPTY_SEQUENCES}
             presets={presets}
             models={models}
             autoPlay
