@@ -926,7 +926,13 @@ export function ControllerTrainerStage({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [handleTogglePlay]);
 
-  const currentSequence = sequences[activeDevice];
+  // A platform with no lesson sequence yet (or a host that mounts the stage
+  // before its API payload arrives) must render an empty timeline, never crash.
+  const currentSequence: TrainingSequence = sequences[activeDevice] ?? {
+    title: '',
+    duration_ms: 0,
+    events: [],
+  };
   const currentDemoPresets = presetsByDevice[activeDevice] ?? [];
 
   return (

@@ -712,8 +712,8 @@ export function TrainingRoomStage({ onExit }: TrainingRoomStageProps) {
         <aside
           data-testid="projector-panel"
           className="absolute z-30 flex flex-col overflow-hidden rounded-2xl border border-white/12 bg-[#060b12]/88 shadow-[0_24px_60px_rgba(0,0,0,0.55)] backdrop-blur-2xl
-                     inset-x-3 bottom-[8.6rem] top-[6.6rem]
-                     sm:inset-x-auto sm:right-6 sm:top-24 sm:bottom-auto sm:h-[min(66dvh,520px)] sm:w-[380px]"
+                     inset-x-3 bottom-[8.6rem] max-h-[42dvh]
+                     sm:inset-x-auto sm:right-6 sm:top-24 sm:bottom-auto sm:max-h-none sm:h-[min(66dvh,520px)] sm:w-[380px]"
         >
           <div className="flex items-center justify-between border-b border-white/10 px-3 py-2">
             <div className="flex items-center gap-2">
@@ -997,7 +997,22 @@ export function TrainingRoomStage({ onExit }: TrainingRoomStageProps) {
           </div>
 
           <div className="min-h-0 flex-1 px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-5 sm:pb-5">
+            {!sequences ? (
+              <div
+                data-testid="console-no-content"
+                className="flex h-full flex-col items-center justify-center gap-2 rounded-xl border border-white/10 bg-[#090c12] px-6 text-center"
+              >
+                <p className="text-[13px] font-semibold text-white">
+                  No controller lesson for this topic yet
+                </p>
+                <p className="max-w-sm text-[11px] leading-snug text-slate-400">
+                  Pick a live lesson from the header to load its button sequence for{' '}
+                  {DEVICE_PLATFORMS.find((entry) => entry.id === platform)?.brandName ?? 'this platform'}.
+                </p>
+              </div>
+            ) : (
             <div className="relative h-full w-full overflow-hidden rounded-xl border border-white/10 bg-[#090c12]">
+
               <ControllerTrainerStage
                 initialDevice={platform}
                 initialMode={controllerState.mode}
@@ -1047,6 +1062,7 @@ export function TrainingRoomStage({ onExit }: TrainingRoomStageProps) {
                 }}
               />
             </div>
+            )}
           </div>
         </div>
       )}
