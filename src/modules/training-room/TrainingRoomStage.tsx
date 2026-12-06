@@ -29,6 +29,9 @@ import {
   X,
 } from 'lucide-react';
 import { TrainingRoomScene } from './TrainingRoomScene';
+// The gamepad app's own glass styling ships with the trainer and is needed by
+// its HUD (vision-glass surfaces, studio scrollbars).
+import '../gamepad/index.css';
 import {
   getTrainingState,
   setTrainingState,
@@ -948,154 +951,74 @@ export function TrainingRoomStage({ onExit }: TrainingRoomStageProps) {
         </aside>
       )}
 
-      {/* Console trainer: real Petros-gamepad stage */}
+      {/* Console training: the Petros-gamepad app's own UI/UX, unmodified */}
       {controllerState.isTrainerOpen && (
         <div
           data-testid="console-trainer-panel"
-          className="absolute inset-0 z-40 flex flex-col bg-[#04070b]/96 backdrop-blur-xl"
+          className="absolute inset-0 z-40 bg-[#04060b]"
         >
-          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/10 px-3 py-2 pt-[max(0.6rem,env(safe-area-inset-top))] sm:px-5">
-            <div className="min-w-0">
-              <p className="text-[10px] font-bold tracking-[0.2em] text-cyan-300/90">
-                ZONE C · CONSOLE TRAINING
-              </p>
-              <p className="truncate text-[13px] font-semibold text-white">
-                {DEVICE_PLATFORMS.find((entry) => entry.id === platform)?.brandName ?? 'Controller'}{' '}
-                · {controllerState.mode === 'practice' ? 'Live practice' : 'Guided sequence'}
-              </p>
-            </div>
-            <div className="flex shrink-0 items-center gap-1.5">
-              <div className="flex overflow-hidden rounded-lg border border-white/12">
-                {(['demo', 'practice'] as const).map((mode) => (
-                  <button
-                    key={mode}
-                    type="button"
-                    onClick={() =>
-                      setTrainingState({
-                        controllerState: { ...getTrainingState().controllerState, mode },
-                      })
-                    }
-                    className={`px-2.5 py-1.5 text-[10.5px] font-semibold capitalize ${
-                      controllerState.mode === mode
-                        ? 'bg-cyan-500/25 text-white'
-                        : 'bg-white/5 text-slate-300'
-                    }`}
-                  >
-                    {mode}
-                  </button>
-                ))}
-              </div>
-              <button
-                type="button"
-                aria-label="Close console trainer"
-                data-testid="console-trainer-close"
-                onClick={() =>
-                  setTrainingState({
-                    selectedStation: null,
-                    controllerState: { ...getTrainingState().controllerState, isTrainerOpen: false },
-                  })
-                }
-                className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/12 bg-white/5 text-slate-200"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-          </div>
+          <button
+            type="button"
+            aria-label="Close console trainer"
+            data-testid="console-trainer-close"
+            onClick={() =>
+              setTrainingState({
+                selectedStation: null,
+                controllerState: { ...getTrainingState().controllerState, isTrainerOpen: false },
+              })
+            }
+            className="absolute right-3 top-[max(0.75rem,env(safe-area-inset-top))] z-50 flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-black/55 text-slate-100 backdrop-blur-md"
+          >
+            <X className="h-4 w-4" />
+          </button>
 
-          <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto px-3 py-2 sm:px-5">
-            {DEVICE_PLATFORMS.map((device) => (
-              <button
-                key={device.id}
-                type="button"
-                onClick={() =>
-                  setTrainingState({
-                    selectedPlatform: device.id,
-                    controllerState: { ...getTrainingState().controllerState, device: device.id },
-                  })
-                }
-                className={`flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[10.5px] font-semibold ${
-                  platform === device.id
-                    ? 'border-cyan-400/60 bg-cyan-500/20 text-white'
-                    : 'border-white/10 bg-white/5 text-slate-300'
-                }`}
-              >
-                <span
-                  className="h-1.5 w-1.5 rounded-full"
-                  style={{ backgroundColor: device.accentHex }}
-                />
-                {device.brandName}
-              </button>
-            ))}
-          </div>
-
-          <div className="min-h-0 flex-1 px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-5 sm:pb-5">
-            {!sequences ? (
-              <div
-                data-testid="console-no-content"
-                className="flex h-full flex-col items-center justify-center gap-2 rounded-xl border border-white/10 bg-[#090c12] px-6 text-center"
-              >
-                <p className="text-[13px] font-semibold text-white">
-                  No controller lesson for this topic yet
-                </p>
-                <p className="max-w-sm text-[11px] leading-snug text-slate-400">
-                  Pick a live lesson from the header to load its button sequence for{' '}
-                  {DEVICE_PLATFORMS.find((entry) => entry.id === platform)?.brandName ?? 'this platform'}.
-                </p>
-              </div>
-            ) : (
-            <div className="relative h-full w-full overflow-hidden rounded-xl border border-white/10 bg-[#090c12]">
-
-              <ControllerTrainerStage
-                initialDevice={platform}
-                initialMode={controllerState.mode}
-                sequences={sequences}
-                presets={presets}
-                models={models}
-                autoPlay
-                hideDeviceSwitcher
-                className="h-full w-full"
-                onDeviceChange={(device) => {
-                  setTrainingState({
-                    selectedPlatform: device,
-                    controllerState: { ...getTrainingState().controllerState, device },
-                  });
-                }}
-                onActiveEventsChange={(events) => {
-                  const activeButtonIds = events
-                    .map((event) => (event as { target_mesh?: string }).target_mesh ?? '')
-                    .filter(Boolean);
-                  const state = getTrainingState();
-                  if (
-                    activeButtonIds.length === state.controllerState.activeButtonIds.length &&
-                    activeButtonIds.every(
-                      (id, idx) => id === state.controllerState.activeButtonIds[idx],
-                    )
-                  ) {
-                    return;
-                  }
-                  setTrainingState({
-                    controllerState: { ...state.controllerState, activeButtonIds },
-                  });
-                }}
-                onPracticeFeedback={(feedback, stats) => {
-                  setTrainingState({
-                    trainingProgress: {
-                      ...getTrainingState().trainingProgress,
-                      lastJudgement: feedback.judgement,
-                    },
-                    controllerState: {
-                      ...getTrainingState().controllerState,
-                      accuracyPct: Math.round(stats.accuracyPct),
-                    },
-                  });
-                }}
-                onApiError={() => {
-                  // The trainer falls back to its own built-in hardware models.
-                }}
-              />
-            </div>
-            )}
-          </div>
+          <ControllerTrainerStage
+            initialDevice={platform}
+            initialMode={controllerState.mode}
+            sequences={sequences}
+            presets={presets}
+            models={models}
+            autoPlay
+            className="h-full w-full"
+            onDeviceChange={(device) => {
+              setTrainingState({
+                selectedPlatform: device,
+                controllerState: { ...getTrainingState().controllerState, device },
+              });
+            }}
+            onActiveEventsChange={(events) => {
+              const activeButtonIds = events
+                .map((event) => (event as { target_mesh?: string }).target_mesh ?? '')
+                .filter(Boolean);
+              const state = getTrainingState();
+              if (
+                activeButtonIds.length === state.controllerState.activeButtonIds.length &&
+                activeButtonIds.every(
+                  (id, idx) => id === state.controllerState.activeButtonIds[idx],
+                )
+              ) {
+                return;
+              }
+              setTrainingState({
+                controllerState: { ...state.controllerState, activeButtonIds },
+              });
+            }}
+            onPracticeFeedback={(feedback, stats) => {
+              setTrainingState({
+                trainingProgress: {
+                  ...getTrainingState().trainingProgress,
+                  lastJudgement: feedback.judgement,
+                },
+                controllerState: {
+                  ...getTrainingState().controllerState,
+                  accuracyPct: Math.round(stats.accuracyPct),
+                },
+              });
+            }}
+            onApiError={() => {
+              // The trainer falls back to its own built-in hardware models.
+            }}
+          />
         </div>
       )}
 
