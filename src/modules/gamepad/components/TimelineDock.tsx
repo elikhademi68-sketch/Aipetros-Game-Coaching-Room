@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronUp,
   Gamepad2,
+  Gauge,
   Loader2,
   Pause,
   Play,
@@ -15,21 +16,63 @@ import {
   X,
 } from 'lucide-react';
 import { formatMilliseconds } from '../core/sequenceEngine';
+import { PlatformControlBar } from './PlatformControlBar';
 import type {
   ConnectedControllerInfo,
   DemoPreset,
+  DeviceType,
   PracticeSessionStats,
+  SequenceEvent,
   TrainerMode,
   TrainingSequence,
 } from '../types/trainer';
 
+export const PLAYBACK_RATES = [0.5, 0.75, 1] as const;
+
+/** Compact, platform-neutral chip labels so short timeline blocks stay readable. */
+const SHORT_EVENT_LABELS: Record<string, string> = {
+  BTN_TRIANGLE: '△',
+  BTN_CIRCLE: '○',
+  BTN_CROSS: '✕',
+  BTN_SQUARE: '□',
+  BTN_DPAD_UP: 'D↑',
+  BTN_DPAD_DOWN: 'D↓',
+  BTN_DPAD_LEFT: 'D←',
+  BTN_DPAD_RIGHT: 'D→',
+  BTN_LMB: 'LMB',
+  BTN_RMB: 'RMB',
+  BTN_MMB: 'MMB',
+  BTN_SIDE_1: 'M4',
+  BTN_SIDE_2: 'M5',
+  BTN_DPI: 'DPI',
+  KEY_SPACE: 'SPC',
+  KEY_BACKSPACE: 'BKSP',
+  KEY_ENTER: 'ENT',
+  KEY_CAPS: 'CAPS',
+  BTN_TOUCHPAD: 'PAD',
+  BTN_SHARE: 'CREATE',
+  BTN_OPTIONS: 'OPT',
+  TOUCH_MOVE: 'MOVE',
+  TOUCH_AIM: 'AIM',
+  TOUCH_FIRE: 'FIRE',
+  TOUCH_JUMP: 'JUMP',
+  TOUCH_ULT: 'ULT',
+};
+
+function shortEventLabel(mesh: string): string {
+  return SHORT_EVENT_LABELS[mesh] ?? mesh.replace(/^(BTN_|KEY_|TOUCH_)/, '').replace(/_/g, ' ');
+}
+
 interface TimelineDockProps {
   sequence: TrainingSequence;
+  device: DeviceType;
+  activeEvents: SequenceEvent[];
   demoPresets: DemoPreset[];
   activePresetId: string | null;
   currentTimeMs: number;
   isPlaying: boolean;
   loopEnabled: boolean;
+  playbackRate: number;
   isCollapsed: boolean;
   isLoadingSequence?: boolean;
   mode: TrainerMode;
@@ -41,6 +84,7 @@ interface TimelineDockProps {
   onSelectPreset: (preset: DemoPreset) => void;
   onTogglePlay: () => void;
   onToggleLoop: () => void;
+  onSelectPlaybackRate: (rate: number) => void;
   onSeek: (ms: number) => void;
   onToggleCollapse: () => void;
   onResetCamera: () => void;
@@ -48,11 +92,14 @@ interface TimelineDockProps {
 
 export function TimelineDock({
   sequence,
+  device,
+  activeEvents,
   demoPresets,
   activePresetId,
   currentTimeMs,
   isPlaying,
   loopEnabled,
+  playbackRate,
   isCollapsed,
   isLoadingSequence = false,
   mode,
@@ -64,6 +111,7 @@ export function TimelineDock({
   onSelectPreset,
   onTogglePlay,
   onToggleLoop,
+  onSelectPlaybackRate,
   onSeek,
   onToggleCollapse,
   onResetCamera,
@@ -119,15 +167,29 @@ export function TimelineDock({
     practiceStats.timingErrorCount;
   const totalHits = practiceStats.perfectCount + practiceStats.goodCount;
 
+  // Greedy lane packing so simultaneous presses never collide into one chip
+  const eventLanes: number[] = [];
+  const laneEndTimes: number[] = [];
+  sequence.events.forEach((evt) => {
+    let lane = laneEndTimes.findIndex((end) => end <= evt.start_ms);
+    if (lane === -1) {
+      lane = laneEndTimes.length;
+      laneEndTimes.push(evt.end_ms);
+    } else {
+      laneEndTimes[lane] = evt.end_ms;
+    }
+    eventLanes.push(Math.min(lane, 1));
+  });
+
   return (
     <section
       aria-label="Playback timeline controls"
-      className={`absolute bottom-3 sm:bottom-5 left-1/2 -translate-x-1/2 z-20 w-[min(940px,95%)] transition-transform duration-300 ease-out ${
+      className={`absolute bottom-2 sm:bottom-5 left-1/2 -translate-x-1/2 z-20 w-[min(940px,96%)] transition-transform duration-300 ease-out ${
         isCollapsed ? 'translate-y-[calc(100%-34px)]' : 'translate-y-0'
       }`}
     >
       {/* Collapse / Expand Fullscreen Stage Tab */}
-      <div className="flex justify-center mb-1.5">
+      <div className="hidden sm:flex justify-start mb-1.5 pl-1">
         <button
           type="button"
           onClick={onToggleCollapse}
@@ -150,7 +212,7 @@ export function TimelineDock({
       </div>
 
       {/* Main VisionOS Dark Glass Timeline Panel */}
-      <div className="vision-glass rounded-3xl px-4 sm:px-5 py-3.5 space-y-2.5">
+      <div className="vision-glass rounded-3xl px-3 sm:px-5 py-2.5 sm:py-3.5 space-y-2 sm:space-y-2.5">
         {/* Top Row: Sequence Title + Mode Switch + Bluetooth + Reset View */}
         <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-white/[0.08]">
           <div className="flex items-center gap-2 min-w-0 flex-1">
@@ -354,6 +416,31 @@ export function TimelineDock({
               >
                 <Repeat className="w-3.5 h-3.5" aria-hidden="true" />
               </button>
+
+              {/* Educational pacing selector */}
+              <div
+                role="group"
+                aria-label="Playback speed"
+                className="inline-flex items-center gap-0.5 rounded-xl border border-white/[0.08] bg-white/[0.04] p-0.5 shrink-0"
+              >
+                <Gauge className="mx-1 h-3 w-3 text-slate-500" aria-hidden="true" />
+                {PLAYBACK_RATES.map((rate) => (
+                  <button
+                    key={rate}
+                    type="button"
+                    onClick={() => onSelectPlaybackRate(rate)}
+                    aria-pressed={Math.abs(playbackRate - rate) < 0.001}
+                    aria-label={`Play at ${rate}x speed`}
+                    className={`px-1.5 py-0.5 rounded-lg font-mono-tabular text-[10px] font-semibold transition-colors cursor-pointer ${
+                      Math.abs(playbackRate - rate) < 0.001
+                        ? 'bg-white/[0.18] text-white'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {rate}x
+                  </button>
+                ))}
+              </div>
             </div>
 
             <div
@@ -386,7 +473,7 @@ export function TimelineDock({
               if (e.key === 'ArrowRight') onSeek(Math.min(duration, currentTimeMs + 100));
               if (e.key === 'ArrowLeft') onSeek(Math.max(0, currentTimeMs - 100));
             }}
-            className="relative w-full sm:flex-1 h-11 sm:h-12 rounded-2xl bg-black/35 border border-white/[0.09] px-2 cursor-ew-resize select-none overflow-hidden focus-visible:outline-2 focus-visible:outline-sky-400"
+            className="relative w-full sm:flex-1 h-12 sm:h-14 rounded-2xl bg-black/35 border border-white/[0.09] px-2 cursor-ew-resize select-none overflow-hidden focus-visible:outline-2 focus-visible:outline-sky-400"
           >
             {/* Fine Ruler Ticks */}
             <div className="absolute inset-x-2 top-1 h-3 pointer-events-none">
@@ -411,20 +498,19 @@ export function TimelineDock({
             </div>
 
             {/* Event Timing Blocks (with Live Test hit/error color coding) */}
-            <div className="absolute inset-x-2 bottom-1.5 h-5">
-              {sequence.events.map((evt) => {
-                const startMs = Number.isFinite(evt.start_ms) ? evt.start_ms : 0;
-                const endMs = Number.isFinite(evt.end_ms) ? evt.end_ms : startMs + 300;
-                const leftPct = (startMs / duration) * 100;
+            <div className="absolute inset-x-2 bottom-1 h-6">
+              {sequence.events.map((evt, evtIndex) => {
+                const leftPct = (evt.start_ms / duration) * 100;
                 const widthPct = Math.max(
                   2.5,
-                  ((endMs - startMs) / duration) * 100,
+                  ((evt.end_ms - evt.start_ms) / duration) * 100,
                 );
+                const lane = eventLanes[evtIndex] ?? 0;
                 const isActive =
-                  currentTimeMs >= startMs && currentTimeMs <= endMs;
+                  currentTimeMs >= evt.start_ms && currentTimeMs <= evt.end_ms;
                 const outcome = mode === 'practice' ? practiceStats.outcomes[evt.id] : undefined;
 
-                let blockColor = evt.color || '#38bdf8';
+                let blockColor = evt.color;
                 if (outcome?.status === 'perfect' || outcome?.status === 'good') {
                   blockColor = '#34d399';
                 } else if (outcome?.status === 'early' || outcome?.status === 'late') {
@@ -433,28 +519,14 @@ export function TimelineDock({
                   blockColor = '#f43f5e';
                 }
 
-                const rawMeshLabel = String(evt.target_mesh ?? evt.label ?? '').replace(
-                  /^(BTN_|KEY_|TOUCH_)/,
-                  '',
-                );
-                const COMPACT_LABELS: Record<string, string> = {
-                  CROSS: '✕',
-                  CIRCLE: '○',
-                  SQUARE: '□',
-                  TRIANGLE: '△',
-                  DPAD_UP: '↑',
-                  DPAD_DOWN: '↓',
-                  DPAD_LEFT: '←',
-                  DPAD_RIGHT: '→',
-                };
-                const meshLabel = COMPACT_LABELS[rawMeshLabel] ?? rawMeshLabel;
-
                 return (
                   <div
                     key={evt.id}
                     style={{
                       left: `${leftPct}%`,
                       width: `${widthPct}%`,
+                      top: `${lane * 11}px`,
+                      height: '10px',
                       backgroundColor:
                         isActive || (outcome && outcome.status !== 'pending')
                           ? `${blockColor}55`
@@ -464,8 +536,8 @@ export function TimelineDock({
                           ? blockColor
                           : `${blockColor}88`,
                     }}
-                    title={`${evt.label} (${startMs}–${endMs} ms)`}
-                    className="absolute top-0 h-full rounded-md border flex items-center justify-center gap-0.5 px-1 overflow-hidden transition-colors duration-100"
+                    title={`${evt.label} (${evt.start_ms}–${evt.end_ms} ms)`}
+                    className="absolute rounded-[4px] border flex items-center justify-center gap-0.5 px-1 overflow-hidden transition-colors duration-100"
                   >
                     {outcome && (outcome.status === 'perfect' || outcome.status === 'good') && (
                       <Check className="w-2.5 h-2.5 text-emerald-200 shrink-0" aria-hidden="true" />
@@ -473,20 +545,22 @@ export function TimelineDock({
                     {outcome && outcome.status === 'missed' && (
                       <X className="w-2.5 h-2.5 text-rose-200 shrink-0" aria-hidden="true" />
                     )}
-                    <span className="font-mono-tabular text-[9px] font-medium text-white/95 truncate">
-                      {meshLabel}
-                    </span>
+                    {widthPct >= 5 && (
+                      <span className="font-mono-tabular text-[9px] font-medium text-white/95 truncate">
+                        {shortEventLabel(evt.target_mesh)}
+                      </span>
+                    )}
                   </div>
                 );
               })}
             </div>
 
-            {/* Playhead Needle */}
+            {/* Playhead Needle (knob stays in the ruler band, clear of the chips) */}
             <div
               style={{ left: `calc(8px + (100% - 16px) * ${progressPct / 100})` }}
-              className="absolute top-0 bottom-0 w-[2px] bg-white shadow-[0_0_10px_rgba(255,255,255,0.85)] pointer-events-none -translate-x-1/2"
+              className="absolute top-0 bottom-0 w-px bg-white/85 shadow-[0_0_8px_rgba(255,255,255,0.6)] pointer-events-none -translate-x-1/2"
             >
-              <div className="w-2.5 h-2.5 rounded-full bg-white shadow-md -translate-x-[4px] -translate-y-0.5" />
+              <div className="absolute -top-1 left-1/2 h-2 w-2 -translate-x-1/2 rotate-45 rounded-[1px] bg-white" />
             </div>
           </div>
         </div>

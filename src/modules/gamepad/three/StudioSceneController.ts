@@ -2,10 +2,11 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { BokehPass } from 'three/addons/postprocessing/BokehPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import type {
   DeviceAnchorMap,
@@ -33,18 +34,33 @@ import {
   type GlbMeshHint,
 } from '../core/glbPlacement';
 import { buildPcKeyboardMouse, buildProceduralDevice } from './deviceBuilders';
-import { buildBackgroundEnvironment } from './backgroundEnvironments';
+import { detectFacingYaw, prepareGlbHardware } from './glbHardware';
+import { CONTROL_LAYOUTS } from './controlLayout';
+import { solveButtonAnchors } from './buttonAnchorSolver';
+import { createInspectSystem, type InspectSystem } from './inspectSystem';
 import { createStudioStage, type StudioStageSystem } from './stageBuilder';
+import { buildDarkStudioEnvironment, createStudioBackdropTexture } from './studioEnvironment';
+import { upgradeGlbMaterials } from './materialPolish';
+import { CinematicGradeShader } from './cinematicGrade';
 
 interface AnimatedMeshState {
   mesh: THREE.Mesh;
   basePosition: THREE.Vector3;
+  baseRotation: THREE.Euler;
   pressAxis: THREE.Vector3;
   pressDistance: number;
+  /** Optional local-space Euler delta applied by the press (triggers / sticks) */
+  pressRotation: THREE.Vector3 | null;
+  /** Sticks tilt with the demonstrated direction instead of only depressing */
+  stickTilt: boolean;
   materials: THREE.MeshStandardMaterial[];
   baseEmissive: THREE.Color[];
   baseEmissiveIntensity: number[];
   currentPress: number;
+  /** Second-order spring driving the physical press depth (snappy, slight overshoot) */
+  pressSpring: SpringState;
+  /** Decaying emissive flash fired on the rising edge of a press */
+  flash: number;
 }
 
 interface TouchRippleSlot {
@@ -81,6 +97,7 @@ export interface SceneControllerCallbacks {
 
 // Reusable scratch math objects (zero allocations inside render loop)
 const _vec3 = new THREE.Vector3();
+const _vec2 = new THREE.Vector2();
 const _zAxis = new THREE.Vector3(0, 0, 1);
 const _color = new THREE.Color();
 
@@ -109,6 +126,10 @@ export class StudioSceneController {
   private controls: OrbitControls;
   private composer: EffectComposer | null = null;
   private bloomPass: UnrealBloomPass | null = null;
+  private bokehPass: BokehPass | null = null;
+  private gradePass: ShaderPass | null = null;
+  private dofEnabled = true;
+  private backdropTexture: THREE.CanvasTexture | null = null;
   private envRT: THREE.WebGLRenderTarget | null = null;
 
   private stage: StudioStageSystem;
@@ -128,7 +149,10 @@ export class StudioSceneController {
   // Cached drop-in GLB models (loaded cleanly from URLs configured via props or /models/manifest.json)
   private modelUrls: Partial<Record<DeviceType, DeviceModelUrls>> = {};
   private customDeviceCache: Partial<
-    Record<DeviceType, { scene: THREE.Group; autoTransform: GlbTransform }>
+    Record<
+      DeviceType,
+      { scene: THREE.Group; autoTransform: GlbTransform; bindings: DeviceMeshMapping }
+    >
   > = {};
   private customPcSubCache: { keyboard?: THREE.Group; mouse?: THREE.Group } = {};
   private customBgCache: Partial<Record<DeviceType, THREE.Group>> = {};
@@ -139,6 +163,18 @@ export class StudioSceneController {
   private meshMapping: DeviceMeshMapping = {};
   private surfaceAnchors: DeviceAnchorMap = {};
   private glbTransform: GlbTransform = createDefaultGlbTransform();
+  /** Button id -> real GLB node name, derived from the loaded asset itself */
+  private glbBindings: DeviceMeshMapping = {};
+  /** Extra key light that keeps dark carbon hardware legible on a dark set */
+  private darkHardwareKey: THREE.DirectionalLight | null = null;
+  /** Devices whose GLB could not be fetched/parsed — fall back to procedural hardware */
+  private glbUnavailable = new Set<DeviceType>();
+
+  // Guided press: exact surface anchors for the inspect controls
+  private buttonAnchors = new Map<string, { point: THREE.Vector3; normal: THREE.Vector3 }>();
+  private hardwareSpan = 3.2;
+  /** Exploded view + X-ray inspection of the real sub-meshes */
+  private inspectSystem: InspectSystem = createInspectSystem();
 
   private meshMap = new Map<string, AnimatedMeshState>();
   private pickableMeshes: THREE.Mesh[] = [];
@@ -158,22 +194,28 @@ export class StudioSceneController {
   // Playback & Physics state
   private isPlaying = false;
   private loopEnabled = true;
+  private playbackRate = 0.5;
   private currentTimeMs = 0;
   private prevEvaluatedMs: number | null = null;
   private hardwareInputs: Record<string, { value: number; color: string }> = {};
-  private raycaster = new THREE.Raycaster();
-  private activePointerMesh: string | null = null;
   private springTilt: Spring3DState = createSpring3DState();
   private showcaseSpring: Spring3DState = createSpring3DState();
   private liftSpring: SpringState = { value: 0, velocity: 0 };
   private basePivotY = 0.24;
   private floatClock = 0;
   private lastHudPushMs = 0;
+  private lastPushedTimeMs = -1;
   private lastActiveKey = '';
 
   // Camera smooth framing target
   private cameraTargetPos: THREE.Vector3 | null = null;
   private cameraTargetLook: THREE.Vector3 | null = null;
+
+  // Cinematic motion systems: pointer parallax, press shockwave, idle cadence
+  private pointerTarget = new THREE.Vector2();
+  private pointerSmooth = new THREE.Vector2();
+  private shakeEnergy = 0;
+  private lastRenderStamp = 0;
 
   // Render loop lifecycle
   private rafId = 0;
@@ -216,9 +258,9 @@ export class StudioSceneController {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 0.88;
+    this.renderer.toneMappingExposure = 0.82;
     this.renderer.setPixelRatio(
-      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2),
+      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 1.75),
     );
     this.renderer.setSize(width, height);
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
@@ -228,12 +270,13 @@ export class StudioSceneController {
     this.renderer.domElement.style.height = '100%';
     container.appendChild(this.renderer.domElement);
 
-    // 2. Scene & Seamless Satin Silver Studio Background + Poly Haven studio_small_09 IBL
+    // 2. Dark cinematic studio void + bespoke softbox IBL
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color('#c8cfd9');
-    this.scene.fog = new THREE.FogExp2('#c8cfd9', 0.017);
-    this.scene.environmentIntensity = 0.84;
-    this.loadStudioHdri();
+    this.backdropTexture = createStudioBackdropTexture();
+    this.scene.background = this.backdropTexture;
+    this.scene.fog = new THREE.FogExp2('#05070c', 0.02);
+    this.scene.environmentIntensity = 0.42;
+    this.loadStudioEnvironment();
 
     // 3. Telephoto Studio Camera (FOV 34)
     this.camera = new THREE.PerspectiveCamera(34, width / height, 0.1, 100);
@@ -262,26 +305,7 @@ export class StudioSceneController {
     // 5. Studio 3-Point Lighting
     this.setupStudioLighting();
 
-    // 6. Subtle Post-Processing Bloom (GPU only)
-    if (!this.isSoftwareGl) {
-      try {
-        this.composer = new EffectComposer(this.renderer);
-        this.composer.setPixelRatio(this.renderer.getPixelRatio());
-        this.composer.setSize(width, height);
-        this.composer.addPass(new RenderPass(this.scene, this.camera));
-        this.bloomPass = new UnrealBloomPass(
-          new THREE.Vector2(width, height),
-          0.16,
-          0.28,
-          1.25,
-        );
-        this.composer.addPass(this.bloomPass);
-        this.composer.addPass(new OutputPass());
-      } catch {
-        this.composer = null;
-        this.bloomPass = null;
-      }
-    }
+    // 6. AAA post-processing pipeline is built once the device rig exists (see buildComposer)
 
     // 7. Studio Stage Pedestal & Shockwave Ring System
     this.stage = createStudioStage(this.renderer.capabilities.getMaxAnisotropy());
@@ -303,6 +327,7 @@ export class StudioSceneController {
     // Mount initial platform device + matching 3D background monument
     this.mountDeviceModel(this.deviceType);
     this.mountBackgroundMonument(this.deviceType, true);
+    this.buildComposer();
 
     if (!this.isSoftwareGl) {
       try {
@@ -320,15 +345,34 @@ export class StudioSceneController {
       this.resizeObserver.observe(this.container);
     }
     this.renderer.domElement.addEventListener('webglcontextlost', this.handleContextLost);
-    this.renderer.domElement.addEventListener('pointerdown', this.handleCanvasPointerDown);
-    window.addEventListener('pointerup', this.handleCanvasPointerUp);
-    window.addEventListener('pointercancel', this.handleCanvasPointerUp);
+    this.renderer.domElement.addEventListener('pointermove', this.handlePointerMove);
+    this.renderer.domElement.addEventListener('pointerleave', this.handlePointerLeave);
+    this.renderer.domElement.addEventListener('pointercancel', this.handlePointerLeave);
 
     this.requestRender();
+    // The showcase idles with a slow breathing float + parallax, so it never sleeps fully
+    this.ensureLoopRunning();
   }
 
-  private loadStudioHdri() {
-    if (this.isSoftwareGl) {
+  /**
+   * Captures the bespoke dark studio IBL (coloured softboxes around a black
+   * cyclorama) so chrome trims, glass screens and triggers get long cinematic
+   * highlight streaks instead of a flat neutral room.
+   */
+  private loadStudioEnvironment() {
+    if (this.destroyed) return;
+    try {
+      const env = buildDarkStudioEnvironment(this.renderer);
+      this.envRT?.dispose();
+      this.envRT = env.renderTarget;
+      this.scene.environment = env.renderTarget.texture;
+      this.scene.environmentIntensity = 0.42;
+      return;
+    } catch {
+      // Fall through to the neutral room fallback below
+    }
+
+    try {
       const pmrem = new THREE.PMREMGenerator(this.renderer);
       const roomEnv = new RoomEnvironment();
       const fallbackRT = pmrem.fromScene(roomEnv, 0.04);
@@ -337,73 +381,140 @@ export class StudioSceneController {
       this.envRT?.dispose();
       this.envRT = fallbackRT;
       this.scene.environment = fallbackRT.texture;
-      this.requestRender();
-      return;
+      this.scene.environmentIntensity = 0.36;
+    } catch {
+      // Environment capture unavailable — direct lighting still carries the scene
     }
-
-    const loader = new HDRLoader();
-    loader.load(
-      '/hdri/studio_small_09_2k.hdr',
-      (hdrTexture) => {
-        if (this.destroyed) {
-          hdrTexture.dispose();
-          return;
-        }
-        hdrTexture.mapping = THREE.EquirectangularReflectionMapping;
-        const pmrem = new THREE.PMREMGenerator(this.renderer);
-        pmrem.compileEquirectangularShader();
-        const nextEnvRT = pmrem.fromEquirectangular(hdrTexture);
-        hdrTexture.dispose();
-        pmrem.dispose();
-
-        this.envRT?.dispose();
-        this.envRT = nextEnvRT;
-        this.scene.environment = nextEnvRT.texture;
-        this.requestRender();
-      },
-      undefined,
-      () => {
-        if (this.destroyed) return;
-        const pmrem = new THREE.PMREMGenerator(this.renderer);
-        const roomEnv = new RoomEnvironment();
-        const fallbackRT = pmrem.fromScene(roomEnv, 0.04);
-        roomEnv.dispose();
-        pmrem.dispose();
-        this.envRT?.dispose();
-        this.envRT = fallbackRT;
-        this.scene.environment = fallbackRT.texture;
-        this.requestRender();
-      },
-    );
   }
 
+  /**
+   * Dramatic UE5-style studio lighting: warm key spot with soft contact shadows,
+   * cool cyan back-left rim, warm magenta back-right rim and a low amber kicker —
+   * the two opposing rims carve the hardware contour out of the dark void.
+   */
   private setupStudioLighting() {
-    const hemi = new THREE.HemisphereLight(0xcbdcff, 0x161b29, 0.24);
+    const hemi = new THREE.HemisphereLight(0x9dc3ff, 0x04060a, 0.1);
     this.scene.add(hemi);
 
-    const keyLight = new THREE.DirectionalLight(0xfff5e8, 0.9);
-    keyLight.position.set(4.5, 7.2, 5.4);
+    // Warm key light with soft PCF shadows
+    const keyLight = new THREE.DirectionalLight(0xfff1dc, 1.15);
+    keyLight.position.set(4.5, 7.8, 5.4);
     if (!this.isSoftwareGl) {
       keyLight.castShadow = true;
-      keyLight.shadow.mapSize.set(1024, 1024);
-      keyLight.shadow.camera.left = -4.2;
-      keyLight.shadow.camera.right = 4.2;
-      keyLight.shadow.camera.top = 4.2;
-      keyLight.shadow.camera.bottom = -4.2;
+      keyLight.shadow.mapSize.set(2048, 2048);
+      keyLight.shadow.camera.left = -4.6;
+      keyLight.shadow.camera.right = 4.6;
+      keyLight.shadow.camera.top = 4.6;
+      keyLight.shadow.camera.bottom = -4.6;
       keyLight.shadow.camera.near = 1;
-      keyLight.shadow.camera.far = 22;
-      keyLight.shadow.bias = -0.0005;
-      keyLight.shadow.normalBias = 0.02;
+      keyLight.shadow.camera.far = 24;
+      keyLight.shadow.bias = -0.0004;
+      keyLight.shadow.normalBias = 0.024;
+      keyLight.shadow.radius = 6;
     }
     this.scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight(0x93c5fd, 0.68);
-    rimLight.position.set(-5.2, 4.6, -6.2);
-    this.scene.add(rimLight);
+    // Cool slate-blue rim from behind-left (edge separation only)
+    const coolRim = new THREE.DirectionalLight(0x7cc7ff, 1.25);
+    coolRim.position.set(-6.2, 4.6, -6.4);
+    this.scene.add(coolRim);
 
-    const fillLight = new THREE.DirectionalLight(0xe2e8f0, 0.2);
-    fillLight.position.set(-4, 2.4, 4.8);
+    // Subtle warm magenta rim from behind-right
+    const warmRim = new THREE.DirectionalLight(0xe879f9, 0.75);
+    warmRim.position.set(6.4, 3.4, -4.6);
+    this.scene.add(warmRim);
+
+    // Soft frontal fill so the faces never crush to black
+    const fillLight = new THREE.DirectionalLight(0xdce9ff, 0.32);
+    fillLight.position.set(-3.2, 2.6, 6.4);
     this.scene.add(fillLight);
+
+    // Low amber kicker raking the underside bevels
+    const amberKicker = new THREE.DirectionalLight(0xffa54f, 0.36);
+    amberKicker.position.set(-4.4, 0.5, 4.6);
+    this.scene.add(amberKicker);
+
+    // Tiny local sparkles on the glossy triggers / sticks
+    const cyanSpark = new THREE.PointLight(0x7dd3fc, 2.4, 9, 2);
+    cyanSpark.position.set(-3.1, 1.7, 2.7);
+    this.scene.add(cyanSpark);
+
+    const magentaSpark = new THREE.PointLight(0xf0abfc, 1.8, 8, 2);
+    magentaSpark.position.set(3.4, 1.35, 2.1);
+    this.scene.add(magentaSpark);
+
+    // Dedicated dark-hardware key: lifts black/charcoal shells off the dark backdrop
+    // (Xbox Series pad) without raising overall exposure or blooming white shells.
+    const hardwareKey = new THREE.DirectionalLight(0xe6f0ff, 0.5);
+    hardwareKey.position.set(2.2, 6.4, 4.2);
+    this.scene.add(hardwareKey);
+    this.darkHardwareKey = hardwareKey;
+  }
+
+  /**
+   * AAA post chain: MSAA half-float target → bloom → cinematic depth of field →
+   * grade (vignette / chromatic aberration / grain) → ACES tone mapping + sRGB.
+   * Any pass failure degrades gracefully instead of killing the render loop.
+   */
+  private buildComposer() {
+    this.composer?.dispose();
+    this.composer = null;
+    this.bloomPass = null;
+    this.bokehPass = null;
+    this.gradePass = null;
+    if (this.isSoftwareGl) return;
+
+    const width = Math.max(1, this.container.clientWidth);
+    const height = Math.max(1, this.container.clientHeight);
+
+    try {
+      this.renderer.getDrawingBufferSize(_vec2);
+      const target = new THREE.WebGLRenderTarget(
+        Math.max(1, Math.floor(_vec2.x)),
+        Math.max(1, Math.floor(_vec2.y)),
+        {
+          type: THREE.HalfFloatType,
+          samples: 4,
+          depthBuffer: true,
+          stencilBuffer: false,
+        },
+      );
+
+      const composer = new EffectComposer(this.renderer, target);
+      composer.setPixelRatio(this.renderer.getPixelRatio());
+      composer.setSize(width, height);
+      composer.addPass(new RenderPass(this.scene, this.camera));
+
+      this.bloomPass = new UnrealBloomPass(
+        new THREE.Vector2(width, height),
+        0.18,
+        0.42,
+        1.05,
+      );
+      composer.addPass(this.bloomPass);
+
+      // Depth of field is hero-quality but doubles the draw cost — large viewports only
+      if (this.dofEnabled && width >= 900) {
+        this.bokehPass = new BokehPass(this.scene, this.camera, {
+          focus: this.camera.position.distanceTo(this.devicePivot.position),
+          aperture: 0.0009,
+          maxblur: 0.006,
+        });
+        composer.addPass(this.bokehPass);
+      }
+
+      this.gradePass = new ShaderPass(CinematicGradeShader);
+      this.gradePass.uniforms.uResolution.value.set(width, height);
+      composer.addPass(this.gradePass);
+
+      composer.addPass(new OutputPass());
+      this.composer = composer;
+    } catch {
+      this.composer = null;
+      this.bloomPass = null;
+      this.bokehPass = null;
+      this.gradePass = null;
+    }
   }
 
   private getCameraDistanceForDevice(device: DeviceType): { pos: THREE.Vector3; look: THREE.Vector3 } {
@@ -415,17 +526,23 @@ export class StudioSceneController {
     switch (device) {
       case 'pc':
         return {
-          pos: new THREE.Vector3(0, 4.95 * scaleBoost, 9.2 * scaleBoost),
-          look: new THREE.Vector3(0, 0.08, 0),
+          // The keyboard + mouse rig is landscape-wide, so it needs a longer lens pull
+          pos: new THREE.Vector3(
+            0,
+            4.6 * (isNarrowMobile ? 2.15 : isPortrait ? 1.6 : 1.1),
+            9.4 * (isNarrowMobile ? 2.35 : isPortrait ? 1.62 : 1.08),
+          ),
+          look: new THREE.Vector3(0, -0.4, 0),
         };
       case 'ipad':
         return {
           pos: new THREE.Vector3(0, 3.95 * scaleBoost, 8.15 * scaleBoost),
           look: new THREE.Vector3(0, 0.3, 0),
         };
-      case 'xbox':
       case 'ps5':
-      default:
+      case 'xbox':
+      case 'default':
+        // Locked, centred front three-quarter studio frame for the hardware
         return {
           pos: new THREE.Vector3(0, 3.85 * scaleBoost, 7.25 * scaleBoost),
           look: new THREE.Vector3(0, 0.12, 0),
@@ -488,6 +605,8 @@ export class StudioSceneController {
       const buf = await this.fetchBinaryGlb(cfg.deviceGlbUrl);
       if (buf && !this.destroyed) {
         await this.parseForegroundGlb(device, buf, 'combined', cfg.transform);
+      } else if (!buf) {
+        this.markGlbUnavailable(device);
       }
     }
 
@@ -559,13 +678,28 @@ export class StudioSceneController {
           });
 
           const isPcSub = targetDevice === 'pc' && (slot === 'keyboard' || slot === 'mouse');
+          // Bind the trainer's buttons onto the asset's own nodes, then lift its PBR surfaces.
+          // Wrapped so a mapping issue can never stop the model from mounting.
+          let hardware: {
+            bindings: DeviceMeshMapping;
+            meshCount: number;
+            boundCount: number;
+          } = { bindings: {}, meshCount: 0, boundCount: 0 };
+          try {
+            hardware = isPcSub
+              ? hardware
+              : prepareGlbHardware(model, targetDevice, maxDim);
+            upgradeGlbMaterials(model, { envMapIntensity: 1.05, emissiveIntensity: 0.95 });
+          } catch {
+            hardware = { bindings: {}, meshCount: 0, boundCount: 0 };
+          }
           const targetSize = isPcSub
             ? slot === 'mouse'
               ? 1.55
               : 3.55
             : targetDevice === 'pc'
               ? 4.55
-              : 3.45;
+              : 3.2;
           const scale = targetSize / maxDim;
           model.scale.setScalar(scale);
 
@@ -585,13 +719,19 @@ export class StudioSceneController {
               { x: size.x, y: size.y, z: size.z },
               hints,
             );
+            // Assets authored facing away from the camera get a data-driven 180° yaw fix
+            const facingYaw = transformOverride?.rotY === undefined
+              ? detectFacingYaw(model)
+              : 0;
             const finalTransform: GlbTransform = {
               ...autoTransform,
+              rotY: autoTransform.rotY + facingYaw,
               ...(transformOverride ?? {}),
             };
             this.customDeviceCache[targetDevice] = {
               scene: wrapper,
               autoTransform: finalTransform,
+              bindings: hardware.bindings,
             };
             if (this.deviceType === targetDevice) {
               this.glbTransform = { ...finalTransform };
@@ -600,9 +740,191 @@ export class StudioSceneController {
           }
           resolve();
         },
-        () => resolve(),
+        (err) => {
+          this.markGlbUnavailable(targetDevice);
+          resolve();
+        },
       );
     });
+  }
+
+  /**
+   * True while a real GLB is configured but has not arrived yet. The stage then shows
+   * the empty pedestal instead of flashing the procedural stand-in first.
+   */
+  /**
+   * Resolves every standard control to an exact point on the loaded hardware's surface.
+   * The GLB assets expose no per-button nodes (the PlayStation asset is three merged
+   * meshes), so each control is located by firing a ray from the front at its canonical
+   * position and taking the first surface hit. Anchors live in the device root's local
+   * space, so they ride along with the idle float and parallax.
+   */
+  private computeButtonAnchors(
+    root: THREE.Object3D,
+    box: THREE.Box3,
+    device: DeviceType,
+  ): Map<string, { point: THREE.Vector3; normal: THREE.Vector3 }> {
+    const anchors = new Map<string, { point: THREE.Vector3; normal: THREE.Vector3 }>();
+    const layout = CONTROL_LAYOUTS[device];
+    if (!layout) return anchors;
+
+    // Exact centres straight from the asset's own vertex islands
+    const solved = solveButtonAnchors(root, device);
+    if (solved.size >= 6) {
+      const solvedQuat = root.getWorldQuaternion(new THREE.Quaternion()).invert();
+      for (const [buttonId, anchor] of solved) {
+        anchors.set(buttonId, {
+          point: root.worldToLocal(anchor.point.clone()),
+          normal: anchor.normal.clone().applyQuaternion(solvedQuat).normalize(),
+        });
+      }
+      return anchors;
+    }
+
+    const meshes: THREE.Mesh[] = [];
+    root.traverse((child) => {
+      if ((child as THREE.Mesh).isMesh) meshes.push(child as THREE.Mesh);
+    });
+    if (meshes.length === 0) return anchors;
+
+    // The yawed DualSense export mirrors the pad's left/right, so the canonical
+    // layout has to be mirrored with it or the controls land on the wrong side.
+    const flipped = Math.abs(Math.sin(this.glbTransform.rotY)) > 0.5;
+    const placed = Object.entries(layout).map(([buttonId, [u, v]]) => [
+      buttonId,
+      [flipped ? 1 - u : u, v] as [number, number],
+    ] as const);
+
+    const size = box.getSize(new THREE.Vector3());
+    const raycaster = new THREE.Raycaster();
+    const origin = new THREE.Vector3();
+    const direction = new THREE.Vector3(0, 0, -1);
+    const invQuat = root.getWorldQuaternion(new THREE.Quaternion()).invert();
+
+    for (const [buttonId, [u, v]] of placed) {
+      // Built-in hardware exposes one real mesh per control: anchor straight onto it
+      const procedural = this.meshMap.get(buttonId);
+      if (procedural) {
+        const meshBox = new THREE.Box3().setFromObject(procedural.mesh);
+        anchors.set(buttonId, {
+          point: root.worldToLocal(meshBox.getCenter(new THREE.Vector3())),
+          normal: procedural.pressAxis
+            .clone()
+            .negate()
+            .applyQuaternion(invQuat)
+            .normalize(),
+        });
+        continue;
+      }
+
+      const x = box.min.x + u * size.x;
+      const y = box.min.y + v * size.y;
+      origin.set(x, y, box.max.z + size.z * 2 + 1);
+      raycaster.set(origin, direction);
+      const hit = raycaster.intersectObjects(meshes, false).find((entry) => entry.face);
+
+      let worldPoint: THREE.Vector3;
+      let worldNormal: THREE.Vector3;
+      if (hit && hit.face) {
+        worldPoint = hit.point.clone();
+        worldNormal = hit.face.normal
+          .clone()
+          .transformDirection(hit.object.matrixWorld)
+          .normalize();
+        if (worldNormal.z < 0) worldNormal.negate();
+      } else {
+        worldPoint = new THREE.Vector3(x, y, box.max.z);
+        worldNormal = new THREE.Vector3(0, 0, 1);
+      }
+
+      anchors.set(buttonId, {
+        point: root.worldToLocal(worldPoint.clone()),
+        normal: worldNormal.applyQuaternion(invQuat).normalize(),
+      });
+    }
+    return anchors;
+  }
+
+  /** Places the two-hand grip and resolves every control to a surface point. */
+  private setupInteractionGuide() {
+    this.gripHands?.dispose();
+    this.gripHands = null;
+    this.buttonAnchors.clear();
+
+    const root = this.currentDeviceRoot;
+    if (!root || this.isSoftwareGl) return;
+    if (!CONTROL_LAYOUTS[this.deviceType]) return;
+
+    this.scene.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(root);
+    const size = box.getSize(new THREE.Vector3());
+    const rootScale = root.getWorldScale(new THREE.Vector3()).x || 1;
+    // Local-space span so anchors, hand and marker all share the model's own units
+    this.hardwareSpan = Math.max(size.x, size.y, size.z, 0.5) / rootScale;
+    this.buttonAnchors = this.computeButtonAnchors(root, box, this.deviceType);
+    this.logModelHierarchy(this.deviceType, root);
+  }
+
+  /**
+   * Prints the loaded asset's real hierarchy (node names and world-space centres) so
+   * every control binding can be traced to an actual mesh instead of a guess.
+   * Also exposed as `window.__modelHierarchy` for inspection.
+   */
+  private logModelHierarchy(device: DeviceType, root: THREE.Object3D) {
+    const nodes: Array<{
+      name: string;
+      mesh: boolean;
+      center: [number, number, number];
+      size: [number, number, number];
+    }> = [];
+    root.traverse((child) => {
+      const mesh = child as THREE.Mesh;
+      const box = new THREE.Box3().setFromObject(child);
+      if (box.isEmpty()) return;
+      const center = box.getCenter(new THREE.Vector3());
+      const size = box.getSize(new THREE.Vector3());
+      nodes.push({
+        name: child.name || '(unnamed)',
+        mesh: Boolean(mesh.isMesh),
+        center: [center.x, center.y, center.z].map((value) => Number(value.toFixed(4))) as [
+          number,
+          number,
+          number,
+        ],
+        size: [size.x, size.y, size.z].map((value) => Number(value.toFixed(4))) as [
+          number,
+          number,
+          number,
+        ],
+      });
+    });
+
+    const anchors = Array.from(this.buttonAnchors.entries()).map(([buttonId, anchor]) => ({
+      buttonId,
+      center: [anchor.point.x, anchor.point.y, anchor.point.z].map((value) =>
+        Number(value.toFixed(4)),
+      ),
+      normal: [anchor.normal.x, anchor.normal.y, anchor.normal.z].map((value) =>
+        Number(value.toFixed(4)),
+      ),
+    }));
+
+    const report = { device, nodes, anchors };
+    console.info('[model hierarchy]', device, report);
+    if (typeof window !== 'undefined') {
+      (window as unknown as { __modelHierarchy?: unknown }).__modelHierarchy = report;
+    }
+  }
+
+  private isAwaitingGlb(device: DeviceType): boolean {
+    if (device !== 'ps5' && device !== 'xbox') return false;
+    const url = this.modelUrls[device]?.deviceGlbUrl;
+    return Boolean(url) && !this.glbUnavailable.has(device) && !this.customDeviceCache[device];
+  }
+
+  private markGlbUnavailable(device: DeviceType) {
+    this.glbUnavailable.add(device);
+    if (this.deviceType === device) this.mountDeviceModel(device);
   }
 
   private parseBackgroundGlb(targetDevice: DeviceType, arrayBuffer: ArrayBuffer): Promise<void> {
@@ -624,6 +946,9 @@ export class StudioSceneController {
           const maxDim = Math.max(size.x, size.y, size.z, 0.001);
           const targetHeight = 4.5;
           const scale = targetHeight / maxDim;
+
+          // Background monuments get the same PBR cleanup at a softer gain
+          upgradeGlbMaterials(model, { envMapIntensity: 0.75, emissiveIntensity: 1.1 });
 
           model.scale.setScalar(scale);
           // Ground cleanly on the studio floor plane at y = 0 inside backgroundPivot
@@ -673,18 +998,15 @@ export class StudioSceneController {
   private mountBackgroundMonument(device: DeviceType, instant: boolean) {
     this.clearBackgroundMonument();
 
+    // The built-in stage stays deliberately clean: no console dioramas or side props
+    // competing with the hardware. Only an explicit custom background GLB is mounted.
     const cachedBg = this.customBgCache[device];
     if (cachedBg) {
       const cloned = cachedBg.clone(true);
       this.currentBgRoot = cloned;
       this.backgroundPivot.add(cloned);
-    } else {
-      const built = buildBackgroundEnvironment(device);
-      this.currentBgRoot = built.root;
-      this.currentBgAccent = built.accentGroup ?? null;
-      this.currentBgDisposables = built.disposables;
-      this.backgroundPivot.add(built.root);
     }
+    this.backgroundPivot.visible = Boolean(cachedBg);
 
     const framing = this.getBackgroundFraming(device);
     this.bgBaseY = framing.y;
@@ -722,6 +1044,7 @@ export class StudioSceneController {
 
   private clearCurrentDevice() {
     this.clearAnchorVisuals();
+    this.buttonAnchors.clear();
     if (this.currentDeviceRoot) {
       this.devicePivot.remove(this.currentDeviceRoot);
       this.currentDeviceRoot = null;
@@ -865,6 +1188,9 @@ export class StudioSceneController {
 
       for (const mat of clonedMats) {
         if (mat instanceof THREE.MeshStandardMaterial) {
+          // Keep the built-in hardware consistent with the upgraded GLB pipeline
+          mat.envMapIntensity = THREE.MathUtils.clamp(mat.envMapIntensity, 0.5, 1.1);
+          mat.shadowSide = THREE.FrontSide;
           stdMats.push(mat);
           baseEmissive.push(mat.emissive.clone());
           baseEmissiveIntensity.push(mat.emissiveIntensity);
@@ -876,17 +1202,34 @@ export class StudioSceneController {
           ? obj.userData.pressAxis.clone().normalize()
           : new THREE.Vector3(0, -1, 0);
       const pressDistance =
-        typeof obj.userData.pressDistance === 'number' ? obj.userData.pressDistance : 0.045;
+        typeof obj.userData.pressDistance === 'number' ? obj.userData.pressDistance : 0.05;
+
+      const rawPressRotation = obj.userData.pressRotation;
+      const pressRotation =
+        rawPressRotation instanceof THREE.Vector3
+          ? rawPressRotation.clone()
+          : Array.isArray(rawPressRotation) && rawPressRotation.length === 3
+            ? new THREE.Vector3(
+                Number(rawPressRotation[0]) || 0,
+                Number(rawPressRotation[1]) || 0,
+                Number(rawPressRotation[2]) || 0,
+              )
+            : null;
 
       this.meshMap.set(obj.name, {
         mesh: obj,
         basePosition: obj.position.clone(),
+        baseRotation: obj.rotation.clone(),
         pressAxis,
         pressDistance,
+        pressRotation,
+        stickTilt: obj.userData.stickTilt === true,
         materials: stdMats,
         baseEmissive,
         baseEmissiveIntensity,
         currentPress: 0,
+        pressSpring: { value: 0, velocity: 0 },
+        flash: 0,
       });
       this.pickableMeshes.push(obj);
     });
@@ -1051,11 +1394,16 @@ export class StudioSceneController {
   private mountDeviceModel(device: DeviceType) {
     this.clearCurrentDevice();
     this.deviceType = device;
+    this.glbBindings = {};
+    // Dark carbon hardware gets a stronger key + rim so it never reads black-on-black
+    if (this.darkHardwareKey) {
+      this.darkHardwareKey.intensity = device === 'xbox' ? 1.55 : 0.5;
+    }
     this.springTilt = createSpring3DState();
     this.showcaseSpring = createSpring3DState();
     this.liftSpring = { value: 0, velocity: 0 };
     this.devicePivot.rotation.set(0, 0, 0);
-    this.basePivotY = device === 'ipad' ? 0.56 : 0.24;
+    this.basePivotY = device === 'ipad' ? 0.56 : device === 'pc' ? -0.62 : 0.24;
     this.devicePivot.position.y = this.basePivotY;
 
     const platformMeta = DEVICE_PLATFORMS.find((p) => p.id === device);
@@ -1068,9 +1416,13 @@ export class StudioSceneController {
       const cloned = cachedCustom.scene.clone(true);
       this.currentDeviceRoot = cloned;
       this.glbTransform = { ...cachedCustom.autoTransform };
+      this.glbBindings = { ...(cachedCustom.bindings ?? {}) };
       this.devicePivot.add(cloned);
       this.indexDeviceMeshes(cloned);
       this.applyGlbTransformToCurrentRoot();
+    } else if (this.isAwaitingGlb(device)) {
+      // Real hardware is on its way: hold the empty pedestal rather than draw a proxy
+      this.currentDeviceRoot = null;
     } else if (device === 'pc' && (this.customPcSubCache.keyboard || this.customPcSubCache.mouse)) {
       const built = buildPcKeyboardMouse(
         this.renderer.capabilities.getMaxAnisotropy(),
@@ -1099,6 +1451,8 @@ export class StudioSceneController {
     }
 
     this.rebuildAnchorOverlay();
+    if (this.currentDeviceRoot) this.inspectSystem.rebuild(this.currentDeviceRoot);
+    this.setupInteractionGuide();
     this.applyResponsiveCameraPreset(device, false);
     this.prevEvaluatedMs = null;
     this.evaluateAndApplyFrame(0.016, false);
@@ -1150,6 +1504,59 @@ export class StudioSceneController {
 
   public setLoopEnabled(loop: boolean) {
     this.loopEnabled = loop;
+  }
+
+  /**
+   * Educational playback pacing. 0.5x by default so beginners can read every
+   * button, its order and its hold duration before the next prompt arrives.
+   */
+  public setExploded(on: boolean) {
+    this.inspectSystem.setExploded(on);
+    this.ensureLoopRunning();
+  }
+
+  /** Applies a translucent rim-lit X-ray material to the outer shell only. */
+  public setXRay(on: boolean) {
+    this.inspectSystem.setXRay(on);
+    this.ensureLoopRunning();
+  }
+
+  /** Nudge the loaded asset's presentation yaw (for aligning authored GLBs). */
+  public nudgeGlbYaw(deltaRadians: number) {
+    const next = this.glbTransform.rotY + deltaRadians;
+    this.setGlbTransform({ rotY: next });
+  }
+
+  /** Nudge the loaded asset's presentation pitch. */
+  public nudgeGlbPitch(deltaRadians: number) {
+    const next = this.glbTransform.rotX + deltaRadians;
+    this.setGlbTransform({ rotX: next });
+  }
+
+  public setGlbTransform(partial: Partial<GlbTransform>) {
+    this.glbTransform = { ...this.glbTransform, ...partial };
+    const cached = this.customDeviceCache[this.deviceType];
+    if (cached) cached.autoTransform = { ...this.glbTransform };
+    this.applyGlbTransformToCurrentRoot();
+    this.requestRender();
+  }
+
+  public getGlbTransform(): GlbTransform {
+    return { ...this.glbTransform };
+  }
+
+  public setPlaybackRate(rate: number) {
+    this.playbackRate = THREE.MathUtils.clamp(rate, 0.25, 2);
+  }
+
+  /**
+   * Resolves a standard button id to the mesh to drive: an explicit user binding wins,
+   * then the binding derived from the loaded GLB's own node names, then the raw id.
+   */
+  private resolveMeshNameForButton(buttonId: string): string {
+    const mapped = resolveTargetMeshName(this.meshMapping, buttonId);
+    if (mapped !== buttonId) return mapped;
+    return this.glbBindings[buttonId] || buttonId;
   }
 
   public setPlaying(playing: boolean) {
@@ -1211,6 +1618,7 @@ export class StudioSceneController {
 
     // Trigger shockwaves & iOS touch ripples on newly entered button presses
     if (triggerEffects && frame.newlyTriggered.length > 0) {
+      this.shakeEnergy = Math.min(0.9, this.shakeEnergy + 0.5);
       for (const evt of frame.newlyTriggered) {
         this.stage.spawnShockwave(evt.color);
         if (this.deviceType === 'ipad' && !this.surfaceAnchors[evt.target_mesh]) {
@@ -1221,7 +1629,10 @@ export class StudioSceneController {
     }
 
     // Build lookup of active mesh intensities & active button IDs
-    const activeMeshLookup = new Map<string, { intensity: number; color: string }>();
+    const activeMeshLookup = new Map<
+      string,
+      { intensity: number; color: string; tiltX: number; tiltY: number }
+    >();
     const activeButtonLookup = new Map<string, { intensity: number; color: string }>();
     for (const item of frame.activeEvents) {
       const btnId = item.event.target_mesh;
@@ -1233,7 +1644,7 @@ export class StudioSceneController {
         });
       }
 
-      const concreteMesh = resolveTargetMeshName(this.meshMapping, btnId);
+      const concreteMesh = this.resolveMeshNameForButton(btnId);
       const skipWholeMeshGlow =
         this.deviceType === 'ipad' ||
         (Boolean(this.surfaceAnchors[btnId]) && this.pickableMeshes.length <= 2);
@@ -1244,6 +1655,8 @@ export class StudioSceneController {
           activeMeshLookup.set(concreteMesh, {
             intensity: item.intensity,
             color: item.event.color,
+            tiltX: item.event.tilt?.x ?? 0,
+            tiltY: item.event.tilt?.y ?? 0,
           });
         }
       }
@@ -1256,7 +1669,7 @@ export class StudioSceneController {
         intensity: Math.max(0.45, Math.min(1, hw.value)),
         color: hw.color,
       });
-      const concreteMesh = resolveTargetMeshName(this.meshMapping, btnId);
+      const concreteMesh = this.resolveMeshNameForButton(btnId);
       const skipWholeMeshGlow =
         this.deviceType === 'ipad' ||
         (Boolean(this.surfaceAnchors[btnId]) && this.pickableMeshes.length <= 2);
@@ -1264,6 +1677,8 @@ export class StudioSceneController {
         activeMeshLookup.set(concreteMesh, {
           intensity: Math.max(0.55, Math.min(1, hw.value)),
           color: hw.color,
+          tiltX: 0,
+          tiltY: 0,
         });
       }
     }
@@ -1296,40 +1711,92 @@ export class StudioSceneController {
     }
 
     // Physical depression & emissive glow on mapped hardware meshes
-    const pressLerp = 1 - Math.exp(-26 * dt);
     for (const [meshName, state] of this.meshMap.entries()) {
       const active = activeMeshLookup.get(meshName);
-      const targetPress = active && this.deviceType !== 'ipad' ? active.intensity : 0;
+      const targetPress = active && this.deviceType !== 'ipad' ? Math.min(1, active.intensity) : 0;
+      const previousPress = state.pressSpring.value;
 
-      if (Math.abs(state.currentPress - targetPress) > 0.002) {
-        state.currentPress += (targetPress - state.currentPress) * pressLerp;
+      // Snappy second-order spring: fast attack, tiny mechanical overshoot on release
+      state.pressSpring = stepSpring1D(state.pressSpring, targetPress, dt, 460, 26);
+      state.currentPress = THREE.MathUtils.clamp(state.pressSpring.value, -0.18, 1.2);
+
+      if (targetPress > 0.04 && previousPress < 0.04) {
+        state.flash = 1;
+      }
+
+      if (state.flash > 0.001) {
+        state.flash *= Math.exp(-9 * dt);
         needsMoreFrames = true;
-      } else {
-        state.currentPress = targetPress;
+      }
+
+      if (
+        Math.abs(state.pressSpring.velocity) > 0.002 ||
+        Math.abs(state.pressSpring.value - targetPress) > 0.002
+      ) {
+        needsMoreFrames = true;
       }
 
       _vec3
         .copy(state.pressAxis)
-        .multiplyScalar(state.pressDistance * state.currentPress);
-      state.mesh.position.copy(state.basePosition).add(_vec3);
+        .multiplyScalar(state.pressDistance * Math.max(0, state.currentPress));
+
+      if (state.pressRotation) {
+        // Triggers & shoulder buttons pivot on their hinge, like real hardware
+        const amount = Math.max(0, state.currentPress);
+        state.mesh.rotation.set(
+          state.baseRotation.x + state.pressRotation.x * amount,
+          state.baseRotation.y + state.pressRotation.y * amount,
+          state.baseRotation.z + state.pressRotation.z * amount,
+        );
+        state.mesh.position.copy(state.basePosition).addScaledVector(_vec3, 0.25);
+      } else if (state.stickTilt && active) {
+        // Analog sticks tilt toward the demonstrated direction instead of only sinking
+        const amount = Math.max(0, state.currentPress);
+        state.mesh.rotation.set(
+          state.baseRotation.x + active.tiltY * 0.55 * amount,
+          state.baseRotation.y,
+          state.baseRotation.z - active.tiltX * 0.55 * amount,
+        );
+        state.mesh.position.copy(state.basePosition).addScaledVector(_vec3, 0.45);
+      } else {
+        state.mesh.rotation.copy(state.baseRotation);
+        state.mesh.position.copy(state.basePosition).add(_vec3);
+      }
 
       for (let i = 0; i < state.materials.length; i++) {
         const mat = state.materials[i];
         if (active && active.intensity > 0.01) {
           _color.set(active.color);
           mat.emissive.copy(_color);
-          mat.emissiveIntensity = 0.25 + active.intensity * 1.25;
+          mat.emissiveIntensity = 0.22 + active.intensity * 1.05 + state.flash * 0.8;
         } else {
           mat.emissive.copy(state.baseEmissive[i]);
-          mat.emissiveIntensity = state.baseEmissiveIntensity[i];
+          mat.emissiveIntensity = state.baseEmissiveIntensity[i] + state.flash * 0.55;
         }
       }
     }
 
-    // Step second-order spring physics for button recoil tilt + cinematic best-angle showcase rotation
+    // ------------------------------------------------------------------
+    // Real two-hand grip: the finger that owns the control performs the press
+    // ------------------------------------------------------------------
+    const guideEvent = frame.activeEvents[0] ?? null;
+    const guideAnchor = guideEvent
+      ? this.buttonAnchors.get(guideEvent.event.target_mesh)
+      : undefined;
+    const pressAmount = guideEvent ? THREE.MathUtils.clamp(guideEvent.intensity, 0, 1) : 0;
+
+    // Exploded-view / X-ray spring step
+    if (this.inspectSystem.update(dt)) needsMoreFrames = true;
+
+    // Calm, readable framing: the hardware must never swing around while a button is taught.    // Only a whisper of parallax is kept so nothing feels frozen.
     const tiltTarget = frame.targetTilt;
-    const showcaseTarget = frame.targetShowcasePose;
-    const liftTarget = frame.targetLiftY;
+    const poseIn = frame.targetShowcasePose;
+    const showcaseTarget = {
+      x: THREE.MathUtils.clamp(poseIn.x * 0.12, -0.06, 0.06),
+      y: THREE.MathUtils.clamp(poseIn.y * 0.16, -0.07, 0.07),
+      z: THREE.MathUtils.clamp(poseIn.z * 0.12, -0.05, 0.05),
+    };
+    const liftTarget = THREE.MathUtils.clamp(frame.targetLiftY * 0.25, 0, 0.06);
 
     if (snapShowcase) {
       this.showcaseSpring = {
@@ -1345,17 +1812,51 @@ export class StudioSceneController {
 
     this.springTilt = stepSpring3D(this.springTilt, tiltTarget, dt, 185, 16);
 
-    if (this.isPlaying) {
-      this.floatClock += dt;
+    // Continuous cinematic idle: breathing float, pointer parallax and press shockwave
+    this.floatClock += dt;
+    const floatAmp = this.isPlaying ? 1 : 0.7;
+    const floatOffsetY = Math.sin(this.floatClock * 1.35) * 0.03 * floatAmp;
+    const floatSwayY = Math.sin(this.floatClock * 0.58) * 0.014 * floatAmp;
+
+    // Responsive mouse-parallax tilt, damped so it feels like a heavy hero prop
+    this.pointerSmooth.lerp(this.pointerTarget, 1 - Math.exp(-5.5 * dt));
+    needsMoreFrames = true;
+
+    // Haptic-style micro-shake impulse on every fresh button press
+    this.shakeEnergy *= Math.exp(-7.5 * dt);
+    let shakeX = 0;
+    let shakeY = 0;
+    let shakeZ = 0;
+    if (this.shakeEnergy > 0.001) {
+      const shakeClock = this.floatClock * 64;
+      const amp = this.shakeEnergy * 0.02;
+      shakeX = Math.sin(shakeClock * 1.7) * amp;
+      shakeZ = Math.cos(shakeClock * 1.31) * amp * 0.7;
+      shakeY = Math.sin(shakeClock * 2.1) * amp * 0.3;
+      needsMoreFrames = true;
     }
-    const floatOffsetY = this.isPlaying ? Math.sin(this.floatClock * 2.2) * 0.032 : 0;
 
     this.devicePivot.rotation.set(
-      this.showcaseSpring.x.value + this.springTilt.x.value,
-      this.showcaseSpring.y.value + this.springTilt.y.value,
-      this.showcaseSpring.z.value + this.springTilt.z.value,
+      this.showcaseSpring.x.value + this.springTilt.x.value - this.pointerSmooth.y * 0.03,
+      this.showcaseSpring.y.value + this.springTilt.y.value + this.pointerSmooth.x * 0.04 + floatSwayY * 0.5,
+      this.showcaseSpring.z.value + this.springTilt.z.value + this.pointerSmooth.x * 0.01,
     );
-    this.devicePivot.position.y = this.basePivotY + this.liftSpring.value + floatOffsetY;
+    this.devicePivot.position.set(
+      shakeX,
+      this.basePivotY + this.liftSpring.value + floatOffsetY + shakeY,
+      shakeZ,
+    );
+
+    // Post-processing animation: grain drift + depth-of-field locked on the hardware
+    if (this.gradePass) {
+      this.gradePass.uniforms.uTime.value += dt;
+    }
+    if (this.bokehPass) {
+      this.bokehPass.uniforms.focus.value = this.camera.position.distanceTo(
+        this.devicePivot.position,
+      );
+      this.bokehPass.uniforms.aspect.value = this.camera.aspect;
+    }
 
     // Smooth background 3D monument rise transition & subtle ambient studio sway
     if (this.bgTransitionProgress < 1) {
@@ -1415,9 +1916,9 @@ export class StudioSceneController {
       needsMoreFrames = true;
     }
 
-    // Smooth camera preset glide (GPU only)
+    // Smooth cinematic camera preset glide (damped dolly between platforms)
     if (this.cameraTargetPos && this.cameraTargetLook) {
-      const camAlpha = 1 - Math.exp(-6.5 * dt);
+      const camAlpha = 1 - Math.exp(-4.8 * dt);
       this.camera.position.lerp(this.cameraTargetPos, camAlpha);
       this.controls.target.lerp(this.cameraTargetLook, camAlpha);
       if (
@@ -1441,10 +1942,16 @@ export class StudioSceneController {
     const frame = evaluateTimelineFrame(this.sequence, this.currentTimeMs, this.currentTimeMs);
     const activeEvts = frame.activeEvents.map((a) => a.event);
     const activeKey = activeEvts.map((e) => e.id).join(',');
+    const timeChanged = Math.abs(this.currentTimeMs - this.lastPushedTimeMs) > 0.5;
 
-    const hudIntervalMs = this.isSoftwareGl ? 250 : 64;
-    if (force || activeKey !== this.lastActiveKey || now - this.lastHudPushMs >= hudIntervalMs) {
+    // Idle showcase keeps rendering smoothly but stops pushing React state every frame
+    if (
+      force ||
+      activeKey !== this.lastActiveKey ||
+      (timeChanged && now - this.lastHudPushMs >= 64)
+    ) {
       this.lastHudPushMs = now;
+      this.lastPushedTimeMs = this.currentTimeMs;
       this.lastActiveKey = activeKey;
       this.callbacks.onTimeUpdate(this.currentTimeMs, activeEvts);
     }
@@ -1454,13 +1961,25 @@ export class StudioSceneController {
     this.controls.update();
     if (this.isSoftwareGl || !this.composer) {
       this.renderer.render(this.scene, this.camera);
-    } else {
-      try {
-        this.composer.render();
-      } catch {
+      return;
+    }
+    try {
+      this.composer.render();
+    } catch {
+      // Degrade in stages: drop the expensive DoF first, then fall back to a plain render
+      if (this.dofEnabled && this.bokehPass) {
+        this.dofEnabled = false;
+        this.buildComposer();
+        try {
+          this.composer?.render();
+          return;
+        } catch {
+          this.composer = null;
+        }
+      } else {
         this.composer = null;
-        this.renderer.render(this.scene, this.camera);
       }
+      this.renderer.render(this.scene, this.camera);
     }
   }
 
@@ -1479,7 +1998,7 @@ export class StudioSceneController {
         this.timerId = window.setTimeout(poll, 8);
       } else {
         if (sync) gl.deleteSync(sync);
-        this.timerId = window.setTimeout(cb, 120);
+        this.timerId = window.setTimeout(cb, 40);
       }
     };
     this.timerId = window.setTimeout(poll, 8);
@@ -1521,8 +2040,18 @@ export class StudioSceneController {
     const dt = Math.min(0.08, Math.max(0.001, (now - this.lastFrameTimestamp) / 1000));
     this.lastFrameTimestamp = now;
 
+    // Idle showcase breathes at a cooler cadence; playback and interaction run full speed
+    const idleCadence =
+      !this.isPlaying && this.pointerSmooth.lengthSq() < 0.0004 && this.shakeEnergy < 0.02;
+    const minFrameMs = this.isSoftwareGl ? 1000 / 30 : idleCadence ? 1000 / 36 : 0;
+    if (minFrameMs > 0 && now - this.lastRenderStamp < minFrameMs) {
+      this.rafId = requestAnimationFrame(this.tick);
+      return;
+    }
+    this.lastRenderStamp = now;
+
     if (this.isPlaying) {
-      this.currentTimeMs += dt * 1000;
+      this.currentTimeMs += dt * 1000 * this.playbackRate;
       if (this.currentTimeMs >= this.sequence.duration_ms) {
         if (this.loopEnabled) {
           this.currentTimeMs = this.currentTimeMs % Math.max(1, this.sequence.duration_ms);
@@ -1565,7 +2094,13 @@ export class StudioSceneController {
       this.composer.setSize(width, height);
     }
     if (this.bloomPass) {
-      this.bloomPass.resolution.set(width, height);
+      this.bloomPass.setSize(width, height);
+    }
+    if (this.gradePass) {
+      this.gradePass.uniforms.uResolution.value.set(width, height);
+    }
+    if (this.dofEnabled && !this.isSoftwareGl && Boolean(this.bokehPass) !== (width >= 900)) {
+      this.buildComposer();
     }
     this.applyResponsiveCameraPreset(this.deviceType, true);
     const framing = this.getBackgroundFraming(this.deviceType);
@@ -1576,33 +2111,23 @@ export class StudioSceneController {
     this.requestRender();
   };
 
-  private handleCanvasPointerDown = (e: PointerEvent) => {
-    if (this.destroyed || this.pickableMeshes.length === 0) return;
-    const rect = this.renderer.domElement.getBoundingClientRect();
-    const ndc = new THREE.Vector2(
-      ((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1,
-      -((e.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1,
-    );
-    this.raycaster.setFromCamera(ndc, this.camera);
-    const hits = this.raycaster.intersectObjects(this.pickableMeshes, false);
-    const btnHit = hits.find((h) =>
-      /^(BTN_|KEY_|STICK_|DPAD_|TOUCHPAD)/i.test(h.object.name),
-    );
-    if (!btnHit) return;
-    this.activePointerMesh = btnHit.object.name;
-    this.hardwareInputs[this.activePointerMesh] = { value: 1, color: '#38bdf8' };
-    this.requestRender();
-  };
-
-  private handleCanvasPointerUp = () => {
-    if (!this.activePointerMesh) return;
-    delete this.hardwareInputs[this.activePointerMesh];
-    this.activePointerMesh = null;
-    this.requestRender();
-  };
-
   private handleContextLost = (e: Event) => {
     e.preventDefault();
+  };
+
+  private handlePointerMove = (event: PointerEvent) => {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+    const y = ((event.clientY - rect.top) / rect.height) * 2 - 1;
+    this.pointerTarget.set(
+      THREE.MathUtils.clamp(x, -1, 1),
+      THREE.MathUtils.clamp(y, -1, 1),
+    );
+  };
+
+  private handlePointerLeave = () => {
+    this.pointerTarget.set(0, 0);
   };
 
   public dispose() {
@@ -1614,12 +2139,13 @@ export class StudioSceneController {
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
     this.renderer.domElement.removeEventListener('webglcontextlost', this.handleContextLost);
-    this.renderer.domElement.removeEventListener('pointerdown', this.handleCanvasPointerDown);
-    window.removeEventListener('pointerup', this.handleCanvasPointerUp);
-    window.removeEventListener('pointercancel', this.handleCanvasPointerUp);
+    this.renderer.domElement.removeEventListener('pointermove', this.handlePointerMove);
+    this.renderer.domElement.removeEventListener('pointerleave', this.handlePointerLeave);
+    this.renderer.domElement.removeEventListener('pointercancel', this.handlePointerLeave);
 
     this.clearCurrentDevice();
     this.clearBackgroundMonument();
+    this.inspectSystem.dispose();
     this.stage.dispose();
     this.controls.dispose();
     this.rippleOuterGeo.dispose();
@@ -1630,6 +2156,7 @@ export class StudioSceneController {
     this.pinCoreGeo.dispose();
     this.pinPulseGeo.dispose();
     this.envRT?.dispose();
+    this.backdropTexture?.dispose();
     this.composer?.dispose();
     this.renderer.dispose();
 

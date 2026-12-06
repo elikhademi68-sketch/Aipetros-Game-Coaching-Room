@@ -1,11 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  DEFAULT_SEQUENCES,
-  DEVICE_DEMO_PRESETS,
-  normalizeDeviceType,
-} from '../data/devices';
+import { normalizeDeviceType } from '../data/devices';
 import { sanitizeAnchorMap } from '../core/glbPlacement';
 import {
   computePracticeStats,
@@ -44,6 +40,12 @@ import { DeviceSwitcher } from '../components/DeviceSwitcher';
 import { CalloutBadge } from '../components/CalloutBadge';
 import { TimelineDock } from '../components/TimelineDock';
 import { BluetoothModal } from '../components/BluetoothModal';
+import { saveGlbTransformsToStorage } from '../core/glbPlacement';
+
+// No sample content ships with the product: sequences and presets come from the API.
+const DEFAULT_SEQUENCES: Record<string, TrainingSequence> = {};
+const DEVICE_DEMO_PRESETS: Partial<Record<DeviceType, DemoPreset[]>> = {};
+const PS5_DEMO_PRESETS: DemoPreset[] = [];
 
 const EMPTY_MAPPINGS: AllMeshMappings = { ps5: {}, xbox: {}, pc: {}, ipad: {} };
 const EMPTY_ANCHORS: AllAnchorMaps = { ps5: {}, xbox: {}, pc: {}, ipad: {} };
@@ -117,7 +119,7 @@ export function ControllerTrainerStage({
     }),
   );
   const [activePresetIds, setActivePresetIds] = useState<Partial<Record<DeviceType, string>>>(() => ({
-    ps5: propPresets?.ps5?.[0]?.id,
+    ps5: propPresets?.ps5?.[0]?.id ?? PS5_DEMO_PRESETS[0].id,
     xbox: propPresets?.xbox?.[0]?.id,
     pc: propPresets?.pc?.[0]?.id,
     ipad: propPresets?.ipad?.[0]?.id,
@@ -160,6 +162,46 @@ export function ControllerTrainerStage({
   const [isPlaying, setIsPlaying] = useState(false);
   const [loopEnabled, setLoopEnabled] = useState(true);
   const [isHudCollapsed, setIsHudCollapsed] = useState(false);
+  const [playbackRate, setPlaybackRate] = useState(0.5);
+  const [isExploded, setIsExploded] = useState(false);
+  const [isXRay, setIsXRay] = useState(false);
+  const [glbTweak, setGlbTweak] = useState({ rotX: 0, rotY: 0 });
+
+  const handleNudge = useCallback((axis: 'x' | 'y', delta: number) => {
+    setGlbTweak((prev) => {
+      const next = {
+        ...prev,
+        [axis === 'x' ? 'rotX' : 'rotY']: prev[axis === 'x' ? 'rotX' : 'rotY'] + delta,
+      };
+      const controller = controllerRef.current;
+      if (controller) {
+        controller.setGlbTransform({ rotX: next.rotX, rotY: next.rotY });
+        saveGlbTransformsToStorage({
+          ps5: controller.getGlbTransform(),
+          xbox: controller.getGlbTransform(),
+          pc: controller.getGlbTransform(),
+          ipad: controller.getGlbTransform(),
+        });
+      }
+      return next;
+    });
+  }, []);
+
+  const handleToggleExploded = useCallback(() => {
+    setIsExploded((prev) => {
+      const next = !prev;
+      controllerRef.current?.setExploded(next);
+      return next;
+    });
+  }, []);
+
+  const handleToggleXRay = useCallback(() => {
+    setIsXRay((prev) => {
+      const next = !prev;
+      controllerRef.current?.setXRay(next);
+      return next;
+    });
+  }, []);
   const [isLoadingSequence, setIsLoadingSequence] = useState(false);
 
   // Fresh refs to avoid recreating the WebGLRenderer when props/state change
@@ -349,7 +391,10 @@ export function ControllerTrainerStage({
   // Load optional static drop-in GLB manifest (`/models/manifest.json`) once on mount (returns 200 OK)
   useEffect(() => {
     let cancelled = false;
-    fetch('/models/manifest.json', { headers: { Accept: 'application/json' } })
+    fetch('/models/manifest.json', {
+      cache: 'no-store',
+      headers: { Accept: 'application/json' },
+    })
       .then((res) => (res.ok ? res.json() : null))
       .then((json: unknown) => {
         if (cancelled || !json || typeof json !== 'object') return;
@@ -414,6 +459,7 @@ export function ControllerTrainerStage({
 
     controller.setMeshMapping(mappingsRef.current[startDevice]);
     controller.setSurfaceAnchors(anchorsRef.current[startDevice]);
+    controller.setPlaybackRate(0.5);
     controllerRef.current = controller;
 
     if (autoPlayRef.current) {
@@ -654,6 +700,11 @@ export function ControllerTrainerStage({
     });
   }, []);
 
+  const handleSelectPlaybackRate = useCallback((rate: number) => {
+    setPlaybackRate(rate);
+    controllerRef.current?.setPlaybackRate(rate);
+  }, []);
+
   const handleSeek = useCallback(
     (ms: number) => {
       if (modeRef.current === 'practice' && ms < currentTimeRef.current) {
@@ -883,7 +934,7 @@ export function ControllerTrainerStage({
       data-mode={mode}
       data-playing={isPlaying ? 'true' : 'false'}
       data-bt-connected={connectedController ? 'true' : 'false'}
-      className={`relative w-full h-full overflow-hidden bg-[#c8cfd9] ${className}`.trim()}
+      className={`relative w-full h-full overflow-hidden bg-[#04060b] ${className}`.trim()}
     >
       {/* Dedicated isolated WebGL canvas container (never re-rendered by HUD updates) */}
       <div
@@ -897,9 +948,84 @@ export function ControllerTrainerStage({
         <DeviceSwitcher activeDevice={activeDevice} onSelect={handleSelectDevice} />
       )}
 
+      {/* Inspect controls, pinned to the clean top-left margin away from the model */}
+      <div className="absolute top-1/2 right-2 z-20 -translate-y-1/2 flex flex-col items-center gap-1.5">
+        <button
+          type="button"
+          onClick={handleToggleExploded}
+          aria-pressed={isExploded}
+          aria-label={isExploded ? 'Assemble controller' : 'Explode controller'}
+          title={isExploded ? 'Assemble' : 'Explode'}
+          className={`vision-glass-subtle pointer-events-auto inline-flex h-9 w-9 items-center justify-center rounded-full transition-colors cursor-pointer ${
+            isExploded ? 'text-white' : 'text-slate-300 hover:text-white'
+          }`}
+        >
+          <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            {isExploded ? (
+              <path d="M9 3H4v5M15 3h5v5M9 21H4v-5M20 16v5h-5" />
+            ) : (
+              <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
+            )}
+          </svg>
+        </button>
+        <button
+          type="button"
+          onClick={handleToggleXRay}
+          aria-pressed={isXRay}
+          aria-label="Toggle X-Ray view"
+          title="X-Ray"
+          className={`vision-glass-subtle pointer-events-auto inline-flex h-9 w-9 items-center justify-center rounded-full transition-colors cursor-pointer ${
+            isXRay ? 'text-sky-200' : 'text-slate-300 hover:text-white'
+          }`}
+        >
+          <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true">
+            <rect x="3" y="6" width="18" height="12" rx="3" />
+            <path d="M8 6v12M16 6v12M3 9h18M3 15h18" opacity="0.55" />
+          </svg>
+        </button>
+
+        {/* Rotation is done by dragging the controller itself */}
+        <div className="hidden">
+          <button
+            type="button"
+            aria-label="Rotate controller left"
+            onClick={() => handleNudge('y', -0.12)}
+            className="h-5 w-5 rounded-full text-slate-300 hover:text-white text-[12px] leading-none cursor-pointer"
+          >
+            ↺
+          </button>
+          <button
+            type="button"
+            aria-label="Rotate controller right"
+            onClick={() => handleNudge('y', 0.12)}
+            className="h-5 w-5 rounded-full text-slate-300 hover:text-white text-[12px] leading-none cursor-pointer"
+          >
+            ↻
+          </button>
+          <span className="w-px h-3 bg-white/15" aria-hidden="true" />
+          <button
+            type="button"
+            aria-label="Tilt controller up"
+            onClick={() => handleNudge('x', -0.1)}
+            className="h-5 w-5 rounded-full text-slate-300 hover:text-white text-[12px] leading-none cursor-pointer"
+          >
+            ▲
+          </button>
+          <button
+            type="button"
+            aria-label="Tilt controller down"
+            onClick={() => handleNudge('x', 0.1)}
+            className="h-5 w-5 rounded-full text-slate-300 hover:text-white text-[12px] leading-none cursor-pointer"
+          >
+            ▼
+          </button>
+        </div>
+      </div>
+
       {/* Floating Glassmorphic Active Input / Live Practice Judgement Callout */}
       <CalloutBadge
         activeEvents={activeEvents}
+        currentTimeMs={currentTimeMs}
         mode={mode}
         practiceFeedback={liveFeedback}
       />
@@ -907,11 +1033,14 @@ export function ControllerTrainerStage({
       {/* Bottom VisionOS Dark Glass Timeline & Live Bluetooth Test Dock */}
       <TimelineDock
         sequence={currentSequence}
+        device={activeDevice}
+        activeEvents={activeEvents}
         demoPresets={currentDemoPresets}
         activePresetId={activePresetIds[activeDevice] ?? null}
         currentTimeMs={currentTimeMs}
         isPlaying={isPlaying}
         loopEnabled={loopEnabled}
+        playbackRate={playbackRate}
         isCollapsed={isHudCollapsed}
         isLoadingSequence={isLoadingSequence}
         mode={mode}
@@ -926,6 +1055,7 @@ export function ControllerTrainerStage({
         onSelectPreset={handleSelectPreset}
         onTogglePlay={handleTogglePlay}
         onToggleLoop={handleToggleLoop}
+        onSelectPlaybackRate={handleSelectPlaybackRate}
         onSeek={handleSeek}
         onToggleCollapse={() => setIsHudCollapsed((v) => !v)}
         onResetCamera={() => controllerRef.current?.resetCamera()}

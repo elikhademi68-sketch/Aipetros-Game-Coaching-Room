@@ -1,0 +1,1050 @@
+/**
+ * TrainingRoomStage — the mounted 3D room plus its liquid-glass station panels.
+ *
+ * Physical interaction only: the three stations are raycast in the room. The
+ * overlay panels exist solely to host the real repository players (projector
+ * player, Petros-gamepad trainer) that need DOM surfaces for video/WebGL.
+ */
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+} from 'react';
+import {
+  ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
+  Film,
+  Gamepad2,
+  Lightbulb,
+  Pause,
+  Play,
+  Power,
+  SquarePen,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
+import { TrainingRoomScene } from './TrainingRoomScene';
+import {
+  getTrainingState,
+  setTrainingState,
+  useTrainingState,
+} from './lessonStore';
+import {
+  fallbackLesson,
+  instructorForLesson,
+  loadLesson,
+  loadLessonCatalog,
+  type LessonCatalog,
+} from './lessonLoader';
+import {
+  STATION_LABELS,
+  PROJECTOR_LABELS,
+  type PlatformId,
+  type StationId,
+} from './types';
+import { ControllerTrainerStage } from '../gamepad/sdk/ControllerTrainerStage';
+import type {
+  DemoPreset,
+  DeviceModelUrls,
+  DeviceType,
+  TrainingSequence,
+} from '../gamepad/types/trainer';
+import { DEVICE_PLATFORMS } from '../gamepad/data/devices';
+import { ProjectionScreen } from '../projector/components/ProjectionScreen';
+import { LoadVideoModal } from '../projector/components/LoadVideoModal';
+import {
+  computeAmbientGlow,
+  type AmbientColorRGB,
+  type VideoSource,
+} from '../projector/utils/media';
+import { TutorialCanvasPlayer } from '../projector/components/TutorialCanvasPlayer';
+import { BUILT_IN_TUTORIALS } from '../projector/utils/tutorials';
+
+interface TrainingRoomStageProps {
+  onExit: () => void;
+  language?: string;
+}
+
+const LANGUAGE = 'en';
+
+const DEFAULT_MODELS: Partial<Record<DeviceType, DeviceModelUrls>> = {
+  ps5: { deviceGlbUrl: '/models/ps5-dualsense-rigged.glb' },
+  xbox: { deviceGlbUrl: '/models/xbox-controller-rigged.glb' },
+};
+
+function useNarration() {
+  const utteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
+
+  const stop = useCallback(() => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    window.speechSynthesis.cancel();
+    utteranceRef.current = null;
+    setTrainingState({
+      instructorState: { ...getTrainingState().instructorState, isSpeaking: false },
+    });
+  }, []);
+
+  const speak = useCallback(
+    (text: string, voiceName: string) => {
+      if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+      const trimmed = text.trim();
+      if (!trimmed) return;
+      window.speechSynthesis.cancel();
+      const utterance = new SpeechSynthesisUtterance(trimmed.slice(0, 420));
+      utterance.rate = 0.98;
+      utterance.pitch = 0.98;
+      const voices = window.speechSynthesis.getVoices();
+      const match = voices.find((voice) =>
+        voiceName ? voice.name.toLowerCase().includes(voiceName.toLowerCase()) : false,
+      );
+      if (match) utterance.voice = match;
+      utterance.onstart = () => {
+        setTrainingState({
+          instructorState: { ...getTrainingState().instructorState, isSpeaking: true },
+        });
+      };
+      utterance.onend = () => {
+        setTrainingState({
+          instructorState: { ...getTrainingState().instructorState, isSpeaking: false },
+        });
+      };
+      utterance.onerror = () => {
+        setTrainingState({
+          instructorState: { ...getTrainingState().instructorState, isSpeaking: false },
+        });
+      };
+      utteranceRef.current = utterance;
+      window.speechSynthesis.speak(utterance);
+    },
+    [],
+  );
+
+  useEffect(() => () => {
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+  }, []);
+
+  return { speak, stop };
+}
+
+export function TrainingRoomStage({ onExit }: TrainingRoomStageProps) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const sceneRef = useRef<TrainingRoomScene | null>(null);
+
+  const lesson = useTrainingState((state) => state.activeLesson);
+  const stepIndex = useTrainingState((state) => state.currentLessonStep);
+  const projectorState = useTrainingState((state) => state.projectorState);
+  const selectedStation = useTrainingState((state) => state.selectedStation);
+  const roomLightMode = useTrainingState((state) => state.roomLightMode);
+  const lessonStatus = useTrainingState((state) => state.lessonStatus);
+  const lessonError = useTrainingState((state) => state.lessonError);
+  const platform = useTrainingState((state) => state.selectedPlatform);
+  const controllerState = useTrainingState((state) => state.controllerState);
+  const instructorState = useTrainingState((state) => state.instructorState);
+  const trainingProgress = useTrainingState((state) => state.trainingProgress);
+
+  const [hovered, setHovered] = useState<{ station: StationId | null; platform: PlatformId | null }>({
+    station: null,
+    platform: null,
+  });
+  const [catalog, setCatalog] = useState<LessonCatalog>({ games: [] });
+  const [isLoadModalOpen, setIsLoadModalOpen] = useState(false);
+  const [isVideoConsoleOpen, setIsVideoConsoleOpen] = useState(false);
+  const [ambientRgb, setAmbientRgb] = useState<AmbientColorRGB>({ r: 132, g: 176, b: 224 });
+  const [videoPlaying, setVideoPlaying] = useState(true);
+  const [videoTime, setVideoTime] = useState(0);
+  const [videoDuration, setVideoDuration] = useState(0);
+  const [customSource, setCustomSource] = useState<VideoSource | null>(null);
+  const [isMuted, setIsMuted] = useState(true);
+
+  const narration = useNarration();
+
+  /* ------------------------------------------------------------- bootstrap */
+
+  useEffect(() => {
+    setTrainingState({ lessonStatus: 'loading', lessonError: null });
+    const controller = new AbortController();
+
+    void (async () => {
+      try {
+        const nextCatalog = await loadLessonCatalog(LANGUAGE, controller.signal);
+        if (!controller.signal.aborted) setCatalog(nextCatalog);
+      } catch {
+        // Catalog is optional; the projector tutorial lesson keeps the room alive.
+      }
+
+      const seed = fallbackLesson();
+      if (controller.signal.aborted) return;
+      setTrainingState({
+        activeLesson: seed,
+        currentLessonStep: 0,
+        lessonStatus: 'ready',
+        instructorState: instructorForLesson(seed),
+        trainingProgress: {
+          completedSteps: 0,
+          totalSteps: seed.steps.length,
+          lastJudgement: null,
+        },
+      });
+    })();
+
+    return () => controller.abort();
+  }, []);
+
+  /* ------------------------------------------------------------- 3D mount */
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    const scene = new TrainingRoomScene(canvas, {
+      onHoverChange: (station, platformId) => setHovered({ station, platform: platformId }),
+      onActivate: (station, platformId) => {
+        handleStationActivate(station, platformId);
+      },
+    });
+    sceneRef.current = scene;
+
+    const initial = getTrainingState();
+    scene.setLesson(initial.activeLesson, initial.instructorState);
+    scene.setStep(initial.currentLessonStep);
+    scene.setProjectorState(initial.projectorState);
+    scene.setRoomLightMode(initial.roomLightMode);
+    scene.setPlatform(initial.selectedPlatform);
+    scene.start();
+
+    return () => {
+      scene.dispose();
+      sceneRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /* ---------------------------------------------- push state into the room */
+
+  useEffect(() => {
+    sceneRef.current?.setLesson(lesson, instructorState);
+  }, [lesson]);
+
+  useEffect(() => {
+    sceneRef.current?.setStep(stepIndex);
+  }, [stepIndex]);
+
+  useEffect(() => {
+    sceneRef.current?.setProjectorState(projectorState);
+  }, [projectorState]);
+
+  useEffect(() => {
+    sceneRef.current?.setRoomLightMode(roomLightMode);
+  }, [roomLightMode]);
+
+  useEffect(() => {
+    sceneRef.current?.setPlatform(platform);
+  }, [platform]);
+
+  useEffect(() => {
+    sceneRef.current?.setSpeaking(instructorState.isSpeaking);
+  }, [instructorState.isSpeaking]);
+
+  useEffect(() => {
+    sceneRef.current?.setActiveButtons(controllerState.activeButtonIds);
+  }, [controllerState.activeButtonIds]);
+
+  useEffect(() => {
+    sceneRef.current?.focus(selectedStation);
+  }, [selectedStation]);
+
+  // Pause the room renderer while a full-screen trainer panel owns the GPU.
+  useEffect(() => {
+    sceneRef.current?.setPaused(controllerState.isTrainerOpen);
+  }, [controllerState.isTrainerOpen]);
+
+  // Narration follows the projector state and the active lesson step.
+  useEffect(() => {
+    if (projectorState !== 'PLAYING_LESSON') {
+      narration.stop();
+      return;
+    }
+    const active = lesson?.steps[stepIndex];
+    const script = active
+      ? `${active.title}. ${active.detail}`
+      : lesson?.voiceExplanation ?? '';
+    narration.speak(script, instructorState.voiceName);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectorState, stepIndex, lesson]);
+
+  /* --------------------------------------------------------- interactions */
+
+  const powerOnProjector = useCallback(() => {
+    const { projectorState: current } = getTrainingState();
+    if (current === 'POWERING_ON') return;
+    narration.stop();
+    setTrainingState({ projectorState: 'POWERING_ON', selectedStation: 'projector' });
+    window.setTimeout(() => {
+      setTrainingState({ projectorState: 'READY' });
+    }, 850);
+    window.setTimeout(() => {
+      setTrainingState({ projectorState: 'PLAYING_LESSON' });
+    }, 1350);
+  }, [narration]);
+
+  const powerOffProjector = useCallback(() => {
+    narration.stop();
+    setTrainingState({ projectorState: 'POWERING_OFF', projectionTimeSec: 0 });
+    window.setTimeout(() => {
+      setTrainingState({ projectorState: 'OFF' });
+    }, 900);
+  }, [narration]);
+
+  const togglePause = useCallback(() => {
+    const { projectorState: current } = getTrainingState();
+    if (current === 'PLAYING_LESSON') {
+      setTrainingState({ projectorState: 'PAUSED' });
+      narration.stop();
+    } else if (current === 'PAUSED') {
+      setTrainingState({ projectorState: 'PLAYING_LESSON' });
+    }
+  }, [narration]);
+
+  const handleStationActivate = useCallback(
+    (station: StationId, platformId: PlatformId | null) => {
+      const state = getTrainingState();
+      if (station === 'projector') {
+        if (state.projectorState === 'OFF' || state.projectorState === 'POWERING_OFF') {
+          powerOnProjector();
+        } else {
+          setTrainingState({ selectedStation: 'projector' });
+          if (state.projectorState === 'PLAYING_LESSON' || state.projectorState === 'PAUSED') {
+            togglePause();
+          }
+        }
+        return;
+      }
+
+      if (station === 'whiteboard') {
+        setTrainingState({
+          selectedStation: state.selectedStation === 'whiteboard' ? null : 'whiteboard',
+        });
+        return;
+      }
+
+      if (platformId) {
+        setTrainingState({
+          selectedStation: 'console',
+          selectedPlatform: platformId,
+          controllerState: {
+            ...state.controllerState,
+            device: platformId,
+            isTrainerOpen: true,
+          },
+        });
+        return;
+      }
+
+      setTrainingState({
+        selectedStation: 'console',
+        controllerState: { ...state.controllerState, isTrainerOpen: true },
+      });
+    },
+    [powerOnProjector, togglePause],
+  );
+
+  const goToStep = useCallback(
+    (next: number) => {
+      const current = getTrainingState();
+      const total = current.activeLesson?.steps.length ?? 0;
+      if (total === 0) return;
+      const clamped = (next + total) % total;
+      setTrainingState({
+        currentLessonStep: clamped,
+        trainingProgress: {
+          ...current.trainingProgress,
+          completedSteps: Math.max(current.trainingProgress.completedSteps, clamped),
+          totalSteps: total,
+        },
+      });
+    },
+    [],
+  );
+
+  const handleSelectLesson = useCallback(
+    async (event: ChangeEvent<HTMLSelectElement>) => {
+      const [gameId, topicId] = event.target.value.split('::');
+      if (!gameId || !topicId) return;
+      const state = getTrainingState();
+      narration.stop();
+      setTrainingState({
+        lessonStatus: 'loading',
+        lessonError: null,
+        projectorState: state.projectorState === 'OFF' ? 'OFF' : 'READY',
+        currentLessonStep: 0,
+      });
+      try {
+        const next = await loadLesson(gameId, topicId, LANGUAGE);
+        setTrainingState({
+          activeLesson: next,
+          currentLessonStep: 0,
+          lessonStatus: 'ready',
+          instructorState: instructorForLesson(next),
+          controllerState: {
+            ...getTrainingState().controllerState,
+            sequenceTitle: next.chapters[0]?.title ?? next.title,
+            activeButtonIds: [],
+            accuracyPct: 0,
+          },
+          trainingProgress: {
+            completedSteps: 0,
+            totalSteps: next.steps.length,
+            lastJudgement: null,
+          },
+        });
+      } catch (error) {
+        setTrainingState({
+          lessonStatus: 'error',
+          lessonError: error instanceof Error ? error.message : 'Unable to load lesson',
+        });
+      }
+    },
+    [narration],
+  );
+
+  const handleSelectSource = useCallback((source: VideoSource) => {
+    setCustomSource(source);
+    setVideoPlaying(true);
+    setVideoTime(0);
+    setIsLoadModalOpen(false);
+    setTrainingState({ selectedStation: 'projector' });
+  }, []);
+
+  /* ------------------------------------------------------------- derived UI */
+
+  const lessonOptions = useMemo(() => {
+    const options: Array<{ value: string; label: string }> = [];
+    catalog.games.forEach((game) => {
+      game.skills.forEach((skill) => {
+        options.push({
+          value: `${game.gameId}::${skill.id}`,
+          label: `${game.gameName} · ${skill.code} ${typeof skill.title === 'string' ? skill.title : ''}`.trim(),
+        });
+      });
+    });
+    return options;
+  }, [catalog]);
+
+  const activeVideo = useMemo<VideoSource | null>(() => {
+    if (customSource) return customSource;
+    if (lesson?.video) return lesson.video;
+    if (lesson?.source === 'projector-tutorial') {
+      const id = lesson.topicId in BUILT_IN_TUTORIALS
+        ? (lesson.topicId as keyof typeof BUILT_IN_TUTORIALS)
+        : 'wave-optics';
+      const tutorial = BUILT_IN_TUTORIALS[id];
+      return {
+        id: `tutorial-${id}`,
+        kind: 'demo',
+        demoId: id,
+        title: tutorial.title,
+        subtitle: `${tutorial.courseCode} · ${tutorial.instructor}`,
+      };
+    }
+    return null;
+  }, [customSource, lesson]);
+
+  const ambientGlow = useMemo(
+    () => computeAmbientGlow(ambientRgb, roomLightMode, projectorState === 'PLAYING_LESSON'),
+    [ambientRgb, roomLightMode, projectorState],
+  );
+
+  const sequences = useMemo<Partial<Record<DeviceType, TrainingSequence>> | undefined>(() => {
+    if (!lesson?.controllerSequences) return undefined;
+    return lesson.controllerSequences as unknown as Partial<Record<DeviceType, TrainingSequence>>;
+  }, [lesson]);
+
+  const presets = useMemo<Partial<Record<DeviceType, DemoPreset[]>> | undefined>(() => {
+    if (!lesson || !sequences) return undefined;
+    const next: Partial<Record<DeviceType, DemoPreset[]>> = {};
+    (['ps5', 'xbox', 'pc', 'ipad'] as DeviceType[]).forEach((device) => {
+      const sequence = sequences[device];
+      if (!sequence) return;
+      next[device] = [
+        {
+          id: `${lesson.topicId}-${device}`,
+          shortLabel: `${lesson.code} · ${sequence.title || lesson.title}`,
+          sequence,
+        },
+      ];
+    });
+    return Object.keys(next).length > 0 ? next : undefined;
+  }, [lesson, sequences]);
+
+  const models = useMemo<Partial<Record<DeviceType, DeviceModelUrls>> | undefined>(() => {
+    if (!lesson?.controllerModels) return DEFAULT_MODELS;
+    return {
+      ...DEFAULT_MODELS,
+      ...(lesson.controllerModels as Partial<Record<DeviceType, DeviceModelUrls>>),
+    };
+  }, [lesson]);
+
+  const projectorOn =
+    projectorState === 'READY' ||
+    projectorState === 'PLAYING_LESSON' ||
+    projectorState === 'PAUSED' ||
+    projectorState === 'POWERING_ON';
+
+  const hoverLabel = hovered.station
+    ? `${STATION_LABELS[hovered.station]}${
+        hovered.platform
+          ? ` · ${
+              DEVICE_PLATFORMS.find((entry) => entry.id === hovered.platform)?.brandName ?? ''
+            }`
+          : ''
+      }`
+    : null;
+
+  const steps = lesson?.steps ?? [];
+  const activeStep = steps[stepIndex] ?? null;
+
+  return (
+    <div
+      data-testid="training-room"
+      className="relative h-[100dvh] w-screen overflow-hidden bg-[#04070b] text-slate-100 select-none"
+    >
+      <canvas
+        ref={canvasRef}
+        data-testid="training-room-canvas"
+        className="absolute inset-0 h-full w-full"
+      />
+
+      {/* Cinematic vignette + scanline grade */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_center,rgba(0,0,0,0)_38%,rgba(2,5,9,0.72)_100%)]"
+      />
+
+      {/* Top bar */}
+      <header className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-start justify-between gap-2 px-3 pt-[max(0.75rem,env(safe-area-inset-top))] sm:px-6 sm:pt-5">
+        <div className="pointer-events-auto flex items-center gap-2">
+          <button
+            type="button"
+            onClick={onExit}
+            data-testid="training-room-exit"
+            className="flex h-10 items-center gap-1.5 rounded-2xl border border-white/12 bg-[#070c14]/80 px-3 text-[12px] font-semibold text-slate-200 backdrop-blur-xl transition-colors hover:border-white/25 hover:text-white"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            <span>Exit</span>
+          </button>
+          <div className="hidden flex-col sm:flex">
+            <span className="text-[10px] font-bold tracking-[0.24em] text-cyan-300/90">
+              AIPETROS · IMMERSIVE LAB
+            </span>
+            <span className="text-sm font-semibold text-white">Immersive Training Room</span>
+          </div>
+        </div>
+
+        <div className="pointer-events-auto flex max-w-[60%] flex-col items-end gap-1.5">
+          <div className="flex items-center gap-1.5 rounded-full border border-white/10 bg-[#070c14]/80 px-2.5 py-1.5 backdrop-blur-xl">
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                projectorOn ? 'bg-cyan-400' : 'bg-slate-500'
+              }`}
+            />
+            <span className="font-mono text-[10px] font-semibold tracking-[0.14em] text-slate-200">
+              {PROJECTOR_LABELS[projectorState].toUpperCase()}
+            </span>
+          </div>
+          {lessonOptions.length > 0 && (
+            <select
+              data-testid="training-lesson-select"
+              aria-label="Lesson"
+              onChange={handleSelectLesson}
+              defaultValue=""
+              className="max-w-full truncate rounded-xl border border-white/12 bg-[#070c14]/85 px-2.5 py-1.5 text-[11px] text-slate-200 backdrop-blur-xl"
+            >
+              <option value="" disabled>
+                Select a live lesson…
+              </option>
+              {lessonOptions.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
+      </header>
+
+      {/* Station hint / hover affordance */}
+      <div className="pointer-events-none absolute inset-x-0 top-[calc(env(safe-area-inset-top)+4.6rem)] z-10 flex justify-center px-4">
+        <div
+          className={`rounded-full border px-3.5 py-1.5 text-[11px] font-semibold tracking-wide backdrop-blur-xl transition-all ${
+            hoverLabel
+              ? 'border-cyan-400/50 bg-cyan-500/15 text-cyan-100 opacity-100'
+              : 'border-white/10 bg-[#060b12]/70 text-slate-300/80 opacity-90'
+          }`}
+          data-testid="training-hover-hint"
+        >
+          {hoverLabel ??
+            (lessonStatus === 'loading'
+              ? 'Loading lesson context…'
+              : 'Tap the projector, the whiteboard or a console')}
+        </div>
+      </div>
+
+      {/* Lesson step rail + station chips */}
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-col gap-2 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 sm:pb-5">
+        {lessonError && (
+          <div className="pointer-events-auto rounded-xl border border-rose-400/40 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-100">
+            {lessonError}
+          </div>
+        )}
+
+        <div className="pointer-events-auto flex flex-col gap-2 rounded-2xl border border-white/10 bg-[#060b12]/80 p-2.5 backdrop-blur-2xl sm:p-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <p className="truncate text-[10px] font-bold tracking-[0.16em] text-cyan-300/90">
+                {lesson ? lesson.code.toUpperCase() : 'NO LESSON'}
+              </p>
+              <p className="truncate text-[13px] font-semibold text-white sm:text-sm">
+                {activeStep ? `${activeStep.index}. ${activeStep.title}` : lesson?.title ?? 'Standby'}
+              </p>
+            </div>
+            <div className="flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                aria-label="Previous lesson step"
+                data-testid="training-step-prev"
+                onClick={() => goToStep(stepIndex - 1)}
+                className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/12 bg-white/5 text-slate-200 hover:bg-white/12"
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+              <span className="w-12 text-center font-mono text-[11px] text-slate-300">
+                {steps.length > 0 ? `${stepIndex + 1}/${steps.length}` : '0/0'}
+              </span>
+              <button
+                type="button"
+                aria-label="Next lesson step"
+                data-testid="training-step-next"
+                onClick={() => goToStep(stepIndex + 1)}
+                className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/12 bg-white/5 text-slate-200 hover:bg-white/12"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+
+          {activeStep?.detail && (
+            <p className="line-clamp-2 text-[11.5px] leading-snug text-slate-300/90">
+              {activeStep.detail}
+            </p>
+          )}
+
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+            <button
+              type="button"
+              data-testid="station-chip-projector"
+              onClick={() => handleStationActivate('projector', null)}
+              className={`flex shrink-0 items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold transition-colors ${
+                selectedStation === 'projector'
+                  ? 'border-cyan-400/60 bg-cyan-500/20 text-white'
+                  : 'border-white/10 bg-white/5 text-slate-300'
+              }`}
+            >
+              <Power className="h-3.5 w-3.5 text-cyan-300" />
+              Projector
+            </button>
+            <button
+              type="button"
+              data-testid="station-chip-whiteboard"
+              onClick={() => handleStationActivate('whiteboard', null)}
+              className={`flex shrink-0 items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold transition-colors ${
+                selectedStation === 'whiteboard'
+                  ? 'border-cyan-400/60 bg-cyan-500/20 text-white'
+                  : 'border-white/10 bg-white/5 text-slate-300'
+              }`}
+            >
+              <SquarePen className="h-3.5 w-3.5 text-cyan-300" />
+              Whiteboard
+            </button>
+            <button
+              type="button"
+              data-testid="station-chip-console"
+              onClick={() => handleStationActivate('console', null)}
+              className={`flex shrink-0 items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold transition-colors ${
+                selectedStation === 'console'
+                  ? 'border-cyan-400/60 bg-cyan-500/20 text-white'
+                  : 'border-white/10 bg-white/5 text-slate-300'
+              }`}
+            >
+              <Gamepad2 className="h-3.5 w-3.5 text-cyan-300" />
+              Console
+            </button>
+            <span className="ml-auto hidden shrink-0 font-mono text-[10px] text-slate-400 sm:inline">
+              {trainingProgress.completedSteps}/{trainingProgress.totalSteps || steps.length} steps
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* Projector control deck (real projector-repo player inside) */}
+      {selectedStation === 'projector' && (
+        <aside
+          data-testid="projector-panel"
+          className="absolute z-30 flex flex-col overflow-hidden rounded-2xl border border-white/12 bg-[#060b12]/88 shadow-[0_24px_60px_rgba(0,0,0,0.55)] backdrop-blur-2xl
+                     inset-x-3 bottom-[8.6rem] top-[6.6rem]
+                     sm:inset-x-auto sm:right-6 sm:top-24 sm:bottom-auto sm:h-[min(66dvh,520px)] sm:w-[380px]"
+        >
+          <div className="flex items-center justify-between border-b border-white/10 px-3 py-2">
+            <div className="flex items-center gap-2">
+              <Film className="h-3.5 w-3.5 text-cyan-300" />
+              <span className="text-[11px] font-bold tracking-[0.16em] text-slate-200">
+                PROJECTION CONSOLE
+              </span>
+            </div>
+            <button
+              type="button"
+              aria-label="Close projection console"
+              onClick={() => setTrainingState({ selectedStation: null })}
+              className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/10 bg-white/5 text-slate-300"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5 px-3 py-2">
+            <button
+              type="button"
+              data-testid="projector-power-toggle"
+              onClick={() => (projectorOn ? powerOffProjector() : powerOnProjector())}
+              className="flex items-center gap-1.5 rounded-lg border border-white/12 bg-white/5 px-2 py-1.5 text-[11px] font-semibold text-slate-200"
+            >
+              <Power className="h-3.5 w-3.5 text-cyan-300" />
+              {projectorOn ? 'Power off' : 'Power on'}
+            </button>
+            <button
+              type="button"
+              data-testid="projector-pause-toggle"
+              onClick={togglePause}
+              disabled={!projectorOn}
+              className="flex items-center gap-1.5 rounded-lg border border-white/12 bg-white/5 px-2 py-1.5 text-[11px] font-semibold text-slate-200 disabled:opacity-40"
+            >
+              {projectorState === 'PLAYING_LESSON' ? (
+                <>
+                  <Pause className="h-3.5 w-3.5" /> Pause
+                </>
+              ) : (
+                <>
+                  <Play className="h-3.5 w-3.5" /> Resume
+                </>
+              )}
+            </button>
+            <button
+              type="button"
+              data-testid="projector-light-toggle"
+              onClick={() =>
+                setTrainingState({
+                  roomLightMode: roomLightMode === 'cinema' ? 'classroom' : 'cinema',
+                })
+              }
+              className="flex items-center gap-1.5 rounded-lg border border-white/12 bg-white/5 px-2 py-1.5 text-[11px] font-semibold text-slate-200"
+            >
+              <Lightbulb className="h-3.5 w-3.5 text-amber-300" />
+              {roomLightMode === 'cinema' ? 'Cinema' : 'Classroom'}
+            </button>
+            <button
+              type="button"
+              data-testid="projector-open-video"
+              onClick={() => setIsVideoConsoleOpen((open) => !open)}
+              className="flex items-center gap-1.5 rounded-lg border border-white/12 bg-white/5 px-2 py-1.5 text-[11px] font-semibold text-slate-200"
+            >
+              <Film className="h-3.5 w-3.5 text-cyan-300" />
+              {isVideoConsoleOpen ? 'Hide video' : 'Video feed'}
+            </button>
+          </div>
+
+          <div className="min-h-0 flex-1 overflow-hidden">
+            {isVideoConsoleOpen ? (
+              <div className="relative h-full min-h-[260px] w-full">
+                {activeVideo ? (
+                  <ProjectionScreen
+                    source={activeVideo}
+                    ambientGlow={ambientGlow}
+                    isPlaying={videoPlaying}
+                    currentTime={videoTime}
+                    duration={videoDuration || 120}
+                    volume={0.8}
+                    isMuted={isMuted}
+                    playbackRate={1}
+                    isFullscreen={false}
+                    embedded
+                    customDemoRenderer={
+                      activeVideo.kind === 'demo' && activeVideo.demoId ? (
+                        <TutorialCanvasPlayer
+                          demoId={activeVideo.demoId}
+                          isPlaying={videoPlaying}
+                          currentTime={videoTime}
+                          playbackRate={1}
+                          onTimeUpdate={setVideoTime}
+                          onDurationReady={setVideoDuration}
+                          onEnded={() => setVideoPlaying(false)}
+                          onAmbientColorChange={setAmbientRgb}
+                        />
+                      ) : undefined
+                    }
+                    onTogglePlay={() => setVideoPlaying((value) => !value)}
+                    onSetPlaying={setVideoPlaying}
+                    onTimeUpdate={setVideoTime}
+                    onDurationReady={setVideoDuration}
+                    onSeek={setVideoTime}
+                    onVolumeChange={() => {}}
+                    onToggleMute={() => setIsMuted((value) => !value)}
+                    onPlaybackRateChange={() => {}}
+                    onToggleFullscreen={() => {}}
+                    onAmbientColorChange={setAmbientRgb}
+                    onOpenLoadModal={() => setIsLoadModalOpen(true)}
+                  />
+                ) : (
+                  <div className="flex h-full flex-col items-center justify-center gap-2 px-4 text-center">
+                    <p className="text-[11px] text-slate-400">
+                      No live video stream for this topic. The room screen is showing the lesson
+                      presentation from the coach payload.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setIsLoadModalOpen(true)}
+                      className="rounded-lg border border-cyan-400/40 bg-cyan-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-cyan-100"
+                    >
+                      Load a video URL
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="flex h-full flex-col gap-2 overflow-y-auto px-3 pb-3">
+                <div className="rounded-xl border border-white/10 bg-white/[0.03] p-2.5">
+                  <p className="text-[10px] font-bold tracking-[0.14em] text-slate-400">
+                    INSTRUCTOR
+                  </p>
+                  <p className="mt-1 text-[13px] font-semibold text-white">
+                    {instructorState.name || 'Instructor'}
+                  </p>
+                  <p className="text-[11px] text-slate-400">
+                    {instructorState.title || 'AIPETROS faculty'}
+                  </p>
+                  <div className="mt-2 flex items-center gap-1.5">
+                    <span
+                      className={`h-1.5 w-1.5 rounded-full ${
+                        instructorState.isSpeaking ? 'bg-emerald-400' : 'bg-slate-500'
+                      }`}
+                    />
+                    <span className="text-[10px] font-semibold tracking-[0.12em] text-slate-300">
+                      {instructorState.isSpeaking ? 'SPEAKING' : 'STANDBY'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        instructorState.isSpeaking
+                          ? narration.stop()
+                          : narration.speak(
+                              activeStep
+                                ? `${activeStep.title}. ${activeStep.detail}`
+                                : lesson?.voiceExplanation ?? '',
+                              instructorState.voiceName,
+                            )
+                      }
+                      className="ml-auto flex h-6 w-6 items-center justify-center rounded-md border border-white/10 bg-white/5 text-slate-300"
+                      aria-label="Toggle narration"
+                    >
+                      {instructorState.isSpeaking ? (
+                        <VolumeX className="h-3 w-3" />
+                      ) : (
+                        <Volume2 className="h-3 w-3" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-white/10 bg-white/[0.03] p-2.5">
+                  <p className="text-[10px] font-bold tracking-[0.14em] text-slate-400">
+                    LESSON OUTLINE
+                  </p>
+                  <ol className="mt-1.5 space-y-1">
+                    {steps.map((step, idx) => (
+                      <li key={step.id}>
+                        <button
+                          type="button"
+                          onClick={() => goToStep(idx)}
+                          className={`flex w-full items-start gap-2 rounded-lg px-1.5 py-1 text-left text-[11px] ${
+                            idx === stepIndex
+                              ? 'bg-cyan-500/15 text-white'
+                              : 'text-slate-400 hover:bg-white/5'
+                          }`}
+                        >
+                          <span className="font-mono text-[10px] text-cyan-300/80">
+                            {String(step.index).padStart(2, '0')}
+                          </span>
+                          <span className="min-w-0 flex-1 truncate">{step.title}</span>
+                        </button>
+                      </li>
+                    ))}
+                  </ol>
+                </div>
+              </div>
+            )}
+          </div>
+        </aside>
+      )}
+
+      {/* Console trainer: real Petros-gamepad stage */}
+      {controllerState.isTrainerOpen && (
+        <div
+          data-testid="console-trainer-panel"
+          className="absolute inset-0 z-40 flex flex-col bg-[#04070b]/96 backdrop-blur-xl"
+        >
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/10 px-3 py-2 pt-[max(0.6rem,env(safe-area-inset-top))] sm:px-5">
+            <div className="min-w-0">
+              <p className="text-[10px] font-bold tracking-[0.2em] text-cyan-300/90">
+                ZONE C · CONSOLE TRAINING
+              </p>
+              <p className="truncate text-[13px] font-semibold text-white">
+                {DEVICE_PLATFORMS.find((entry) => entry.id === platform)?.brandName ?? 'Controller'}{' '}
+                · {controllerState.mode === 'practice' ? 'Live practice' : 'Guided sequence'}
+              </p>
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <div className="flex overflow-hidden rounded-lg border border-white/12">
+                {(['demo', 'practice'] as const).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() =>
+                      setTrainingState({
+                        controllerState: { ...getTrainingState().controllerState, mode },
+                      })
+                    }
+                    className={`px-2.5 py-1.5 text-[10.5px] font-semibold capitalize ${
+                      controllerState.mode === mode
+                        ? 'bg-cyan-500/25 text-white'
+                        : 'bg-white/5 text-slate-300'
+                    }`}
+                  >
+                    {mode}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                aria-label="Close console trainer"
+                data-testid="console-trainer-close"
+                onClick={() =>
+                  setTrainingState({
+                    selectedStation: null,
+                    controllerState: { ...getTrainingState().controllerState, isTrainerOpen: false },
+                  })
+                }
+                className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/12 bg-white/5 text-slate-200"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto px-3 py-2 sm:px-5">
+            {DEVICE_PLATFORMS.map((device) => (
+              <button
+                key={device.id}
+                type="button"
+                onClick={() =>
+                  setTrainingState({
+                    selectedPlatform: device.id,
+                    controllerState: { ...getTrainingState().controllerState, device: device.id },
+                  })
+                }
+                className={`flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[10.5px] font-semibold ${
+                  platform === device.id
+                    ? 'border-cyan-400/60 bg-cyan-500/20 text-white'
+                    : 'border-white/10 bg-white/5 text-slate-300'
+                }`}
+              >
+                <span
+                  className="h-1.5 w-1.5 rounded-full"
+                  style={{ backgroundColor: device.accentHex }}
+                />
+                {device.shortLabel}
+              </button>
+            ))}
+          </div>
+
+          <div className="min-h-0 flex-1 px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-5 sm:pb-5">
+            <div className="relative h-full w-full overflow-hidden rounded-xl border border-white/10 bg-[#090c12]">
+              <ControllerTrainerStage
+                initialDevice={platform}
+                initialMode={controllerState.mode}
+                sequences={sequences}
+                presets={presets}
+                models={models}
+                autoPlay
+                hideDeviceSwitcher
+                className="h-full w-full"
+                onDeviceChange={(device) => {
+                  setTrainingState({
+                    selectedPlatform: device,
+                    controllerState: { ...getTrainingState().controllerState, device },
+                  });
+                }}
+                onActiveEventsChange={(events) => {
+                  const activeButtonIds = events
+                    .map((event) => (event as { target_mesh?: string }).target_mesh ?? '')
+                    .filter(Boolean);
+                  const state = getTrainingState();
+                  if (
+                    activeButtonIds.length === state.controllerState.activeButtonIds.length &&
+                    activeButtonIds.every(
+                      (id, idx) => id === state.controllerState.activeButtonIds[idx],
+                    )
+                  ) {
+                    return;
+                  }
+                  setTrainingState({
+                    controllerState: { ...state.controllerState, activeButtonIds },
+                  });
+                }}
+                onPracticeFeedback={(feedback, stats) => {
+                  setTrainingState({
+                    trainingProgress: {
+                      ...getTrainingState().trainingProgress,
+                      lastJudgement: feedback.judgement,
+                    },
+                    controllerState: {
+                      ...getTrainingState().controllerState,
+                      accuracyPct: Math.round(stats.accuracyPct),
+                    },
+                  });
+                }}
+                onApiError={() => {
+                  // The trainer falls back to its own built-in hardware models.
+                }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Video source modal from the projector repository */}
+      <LoadVideoModal
+        isOpen={isLoadModalOpen}
+        activeSourceId={activeVideo?.id ?? ''}
+        onClose={() => setIsLoadModalOpen(false)}
+        onSelectSource={handleSelectSource}
+      />
+    </div>
+  );
+}
+
+export default TrainingRoomStage;

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { AnimatePresence } from 'motion/react';
 import { IsometricStudioCanvas } from './modules/isometric/IsometricStudioCanvas';
 import { ConsumerDomainBar } from './modules/isometric/components/ConsumerDomainBar';
@@ -33,11 +33,46 @@ import { SubWorldStage } from './modules/launcher/SubWorldStage';
 import type { WorldCardConfig } from './modules/launcher/worldLauncherConfig';
 import { DomainNodeExplorer } from './modules/explorer/DomainNodeExplorer';
 import { shouldTriggerExplorer } from './modules/explorer/nodeExplorerConfig';
+import { TrainingRoomEntryButton } from './modules/training-room/TrainingRoomEntryButton';
+import { TRAINING_ROOM_HASH, isTrainingRoomHash } from './modules/training-room/route';
+
+/** The 3D room (three.js + the gamepad stage + the projector player) is heavy,
+ *  so it is code-split away from the main hub bundle. */
+const TrainingRoomStage = lazy(async () => {
+  const module = await import('./modules/training-room/TrainingRoomStage');
+  return { default: module.TrainingRoomStage };
+});
 
 export default function App() {
   const isExclusiveGameriaHost =
     typeof window !== 'undefined' &&
     /(^|\.)(ai-gamer\.com|aigameria\.com)$/i.test(window.location.hostname);
+
+  const [isTrainingRoomOpen, setIsTrainingRoomOpen] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? isTrainingRoomHash(window.location.hash) : false,
+  );
+
+  useEffect(() => {
+    const onHashChange = () => {
+      setIsTrainingRoomOpen(isTrainingRoomHash(window.location.hash));
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
+  const openTrainingRoom = () => {
+    if (typeof window !== 'undefined' && window.location.hash !== TRAINING_ROOM_HASH) {
+      window.location.hash = TRAINING_ROOM_HASH;
+    }
+    setIsTrainingRoomOpen(true);
+  };
+
+  const closeTrainingRoom = () => {
+    if (typeof window !== 'undefined' && isTrainingRoomHash(window.location.hash)) {
+      window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+    }
+    setIsTrainingRoomOpen(false);
+  };
 
   const initialSocialRoute =
     typeof window !== 'undefined' ? parseSocialRouteFromHash(window.location.hash) : null;
@@ -217,6 +252,25 @@ export default function App() {
   const isInExplorer = explorerQuery !== null;
   const isInMainRoom = !activeSocialRoute && !activeSubWorld && !isInExplorer;
 
+  if (isTrainingRoomOpen) {
+    return (
+      <main className="relative h-dvh w-screen overflow-hidden bg-[#04070b]">
+        <Suspense
+          fallback={
+            <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-[#04070b]">
+              <div className="h-9 w-9 animate-spin rounded-full border-2 border-cyan-400/25 border-t-cyan-400" />
+              <p className="text-[11px] font-semibold tracking-[0.18em] text-slate-300 uppercase">
+                Entering training room…
+              </p>
+            </div>
+          }
+        >
+          <TrainingRoomStage onExit={closeTrainingRoom} />
+        </Suspense>
+      </main>
+    );
+  }
+
   return (
     <main className="relative h-dvh w-screen overflow-hidden bg-[#0c1117] text-slate-100">
       {/* Persistent Single-Mount 3D Atmospheric Space & Living Clothed Characters (fades cleanly when Explorer is active) */}
@@ -287,6 +341,14 @@ export default function App() {
             onSelectRoom={(nextRoomId) => {
               setActiveRoomId(nextRoomId);
               setCameraFocus('assistant');
+            }}
+          />
+          <TrainingRoomEntryButton
+            accentHex={activeDomain.accentHex}
+            onEnter={() => {
+              setResult(null);
+              setIsLauncherOpen(false);
+              openTrainingRoom();
             }}
           />
         </div>
