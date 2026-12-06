@@ -7,6 +7,17 @@ import { defineConfig } from 'vite';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
+/**
+ * Heavy optional art that must not travel in the built bundle.
+ *
+ * Every room in `DOMAIN_ROOM_SUITES` is built procedurally first
+ * (`buildRoomArchitecture` in multiRoomBuilder) and the Blender `.glb` is only
+ * swapped in when it arrives, so a missing room mesh degrades to the fully
+ * modelled procedural room instead of breaking. Serving them from `public/`
+ * in development still works; they are simply skipped in `dist`.
+ */
+const BUILD_ONLY_EXCLUDED_ASSET_DIRS = ['models/rooms'];
+
 export default defineConfig(() => {
   return {
     plugins: [
@@ -22,6 +33,20 @@ export default defineConfig(() => {
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, { recursive: true, force: true });
+          }
+        },
+      },
+      {
+        name: 'trim-optional-assets-from-bundle',
+        apply: 'build',
+        closeBundle(error?: Error): void {
+          if (error) return;
+          const distDir = path.resolve(__dirname, 'dist');
+          for (const relative of BUILD_ONLY_EXCLUDED_ASSET_DIRS) {
+            const target = path.resolve(distDir, relative);
+            if (fs.existsSync(target)) {
+              fs.rmSync(target, { recursive: true, force: true });
+            }
           }
         },
       },
