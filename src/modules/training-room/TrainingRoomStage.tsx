@@ -707,6 +707,96 @@ export function TrainingRoomStage({ onExit }: TrainingRoomStageProps) {
         </div>
       </div>
 
+      {/* Teaching board deck — the board's own lesson content */}
+      {selectedStation === 'whiteboard' && (
+        <aside
+          data-testid="whiteboard-panel"
+          className="absolute z-30 flex flex-col overflow-hidden rounded-2xl border border-white/12 bg-[#060b12]/96 shadow-[0_24px_60px_rgba(0,0,0,0.55)] backdrop-blur-2xl
+                     inset-x-2 bottom-[8.4rem] max-h-[52dvh]
+                     sm:inset-x-auto sm:right-6 sm:top-24 sm:bottom-auto sm:max-h-none sm:h-[min(70dvh,560px)] sm:w-[400px]"
+        >
+          <div className="flex items-center justify-between border-b border-white/10 px-3 py-2">
+            <div className="flex items-center gap-2">
+              <SquarePen className="h-3.5 w-3.5 text-cyan-300" />
+              <span className="text-[11px] font-bold tracking-[0.16em] text-slate-200">
+                TEACHING BOARD
+              </span>
+            </div>
+            <button
+              type="button"
+              aria-label="Close teaching board"
+              data-testid="whiteboard-close"
+              onClick={() => setTrainingState({ selectedStation: null })}
+              className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/10 bg-white/5 text-slate-300"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
+            <article className="rounded-xl bg-[#eef4fa] p-3 text-[#0a1220] shadow-[inset_0_1px_0_rgba(255,255,255,0.6)]">
+              <p className="text-[9px] font-bold tracking-[0.18em] text-slate-500 uppercase">
+                {(lesson?.code || 'Lesson').toUpperCase()} · {lesson?.title ?? 'No lesson loaded'}
+              </p>
+              <p
+                className="mt-1.5 text-[13.5px] leading-snug font-bold"
+                data-testid="whiteboard-heading"
+              >
+                {activeStep ? activeStep.title : 'Standby'}
+              </p>
+              {activeStep?.detail && (
+                <p className="mt-1 text-[11.5px] leading-snug text-slate-600">{activeStep.detail}</p>
+              )}
+              {activeStep?.keyFormula && (
+                <p className="mt-2 rounded-lg bg-[#0a1220] px-2 py-1.5 font-mono text-[11px] text-cyan-200">
+                  {activeStep.keyFormula}
+                </p>
+              )}
+              <div className="mt-2 flex items-center justify-between gap-2">
+                <span className="rounded-md bg-[#0a1220]/8 px-1.5 py-0.5 text-[9px] font-bold tracking-[0.12em] text-slate-600 uppercase">
+                  {activeStep?.diagram === 'controller'
+                    ? 'Controller diagram'
+                    : activeStep?.diagram === 'formula'
+                      ? 'Formula'
+                      : 'Board notes'}
+                </span>
+                <span className="font-mono text-[10px] text-slate-500">
+                  {steps.length > 0 ? `${stepIndex + 1}/${steps.length}` : '—'}
+                </span>
+              </div>
+              {activeStep?.inputHint && (
+                <p className="mt-1.5 text-[10px] font-semibold text-slate-500">
+                  Input · {activeStep.inputHint}
+                </p>
+              )}
+            </article>
+
+            <div className="mt-3 flex flex-col gap-1">
+              {steps.map((step, index) => (
+                <button
+                  key={step.id}
+                  type="button"
+                  data-testid={`whiteboard-step-${step.id}`}
+                  onClick={() => goToStep(index)}
+                  className={`flex items-center gap-2 rounded-xl border px-2.5 py-2 text-left transition-colors ${
+                    step === activeStep || step.id === activeStep?.id
+                      ? 'border-cyan-400/50 bg-cyan-500/15'
+                      : 'border-white/8 bg-white/[0.03] hover:bg-white/[0.07]'
+                  }`}
+                >
+                  <span className="font-mono text-[10px] text-cyan-300/80">
+                    {String(step.index).padStart(2, '0')}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate text-[11.5px] text-slate-200">
+                    {step.title}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </aside>
+      )}
+
       {/* Projector control deck (real projector-repo player inside) */}
       {selectedStation === 'projector' && (
         <aside
