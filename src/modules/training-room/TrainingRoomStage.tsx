@@ -991,7 +991,7 @@ export function TrainingRoomStage({ onExit }: TrainingRoomStageProps) {
                   className="h-1.5 w-1.5 rounded-full"
                   style={{ backgroundColor: device.accentHex }}
                 />
-                {device.shortLabel}
+                {device.brandName}
               </button>
             ))}
           </div>

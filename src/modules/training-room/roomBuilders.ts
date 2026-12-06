@@ -650,7 +650,7 @@ export function buildConsoleStation(materials: RoomMaterialSet): ConsoleStation 
     hardware.rotation.y = -0.22;
     platformGroup.add(hardware);
 
-    const label = labelPlane(meta?.shortLabel ?? id.toUpperCase(), 0.4, meta?.accentHex ?? '#38bdf8');
+    const label = labelPlane(meta?.brandName ?? id.toUpperCase(), 0.4, meta?.accentHex ?? '#38bdf8');
     label.position.set(x, 0.772, z + 0.42);
     label.rotation.x = -Math.PI / 2.6;
     platformGroup.add(label);
