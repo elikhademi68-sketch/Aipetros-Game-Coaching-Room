@@ -526,15 +526,15 @@ export class TrainingRoomScene {
     if (next.station === 'console') {
       const found = this.consoleStation.platforms.find((entry) => entry.id === next.platform);
       anchor.copy(found ? found.pedestal.position : this.consoleStation.center);
-      anchor.y = 0.78;
+      anchor.y = 0.785;
     } else if (next.station === 'whiteboard') {
       anchor.copy(this.whiteboard.boardMesh.position);
-      anchor.y -= 1.16;
-      anchor.z += 0.2;
+      anchor.y = 0.02;
+      anchor.z += 0.45;
     } else {
       anchor.copy(this.projector.screenCenter);
-      anchor.y -= 1.2;
-      anchor.z += 0.2;
+      anchor.y = 0.02;
+      anchor.z += 0.45;
     }
     this.hoverRing.position.copy(anchor);
     ringMaterial.opacity = 0.85;

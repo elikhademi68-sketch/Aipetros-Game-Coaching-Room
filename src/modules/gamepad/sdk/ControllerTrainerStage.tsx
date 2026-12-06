@@ -119,7 +119,9 @@ export function ControllerTrainerStage({
     }),
   );
   const [activePresetIds, setActivePresetIds] = useState<Partial<Record<DeviceType, string>>>(() => ({
-    ps5: propPresets?.ps5?.[0]?.id ?? PS5_DEMO_PRESETS[0].id,
+    // Guarded: hosts that mount the stage without presets (API payload still
+    // loading) must not crash on an empty built-in preset list.
+    ps5: propPresets?.ps5?.[0]?.id ?? PS5_DEMO_PRESETS[0]?.id,
     xbox: propPresets?.xbox?.[0]?.id,
     pc: propPresets?.pc?.[0]?.id,
     ipad: propPresets?.ipad?.[0]?.id,

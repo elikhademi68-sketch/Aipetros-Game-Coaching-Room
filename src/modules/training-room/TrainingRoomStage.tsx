@@ -136,6 +136,8 @@ function useNarration() {
 export function TrainingRoomStage({ onExit }: TrainingRoomStageProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const sceneRef = useRef<TrainingRoomScene | null>(null);
+  /** Keeps the scene's click handler pointed at the latest station logic. */
+  const activateRef = useRef<(station: StationId, platform: PlatformId | null) => void>(() => {});
 
   const lesson = useTrainingState((state) => state.activeLesson);
   const stepIndex = useTrainingState((state) => state.currentLessonStep);
@@ -206,7 +208,7 @@ export function TrainingRoomStage({ onExit }: TrainingRoomStageProps) {
     const scene = new TrainingRoomScene(canvas, {
       onHoverChange: (station, platformId) => setHovered({ station, platform: platformId }),
       onActivate: (station, platformId) => {
-        handleStationActivate(station, platformId);
+        activateRef.current(station, platformId);
       },
     });
     sceneRef.current = scene;
@@ -281,23 +283,32 @@ export function TrainingRoomStage({ onExit }: TrainingRoomStageProps) {
 
   /* --------------------------------------------------------- interactions */
 
+  const powerNonceRef = useRef(0);
+
   const powerOnProjector = useCallback(() => {
     const { projectorState: current } = getTrainingState();
     if (current === 'POWERING_ON') return;
     narration.stop();
+    powerNonceRef.current += 1;
+    const nonce = powerNonceRef.current;
     setTrainingState({ projectorState: 'POWERING_ON', selectedStation: 'projector' });
     window.setTimeout(() => {
+      if (powerNonceRef.current !== nonce) return;
       setTrainingState({ projectorState: 'READY' });
     }, 850);
     window.setTimeout(() => {
+      if (powerNonceRef.current !== nonce) return;
       setTrainingState({ projectorState: 'PLAYING_LESSON' });
     }, 1350);
   }, [narration]);
 
   const powerOffProjector = useCallback(() => {
     narration.stop();
+    powerNonceRef.current += 1;
     setTrainingState({ projectorState: 'POWERING_OFF', projectionTimeSec: 0 });
+    const nonce = powerNonceRef.current;
     window.setTimeout(() => {
+      if (powerNonceRef.current !== nonce) return;
       setTrainingState({ projectorState: 'OFF' });
     }, 900);
   }, [narration]);
@@ -354,6 +365,10 @@ export function TrainingRoomStage({ onExit }: TrainingRoomStageProps) {
     },
     [powerOnProjector, togglePause],
   );
+
+  useEffect(() => {
+    activateRef.current = handleStationActivate;
+  }, [handleStationActivate]);
 
   const goToStep = useCallback(
     (next: number) => {
