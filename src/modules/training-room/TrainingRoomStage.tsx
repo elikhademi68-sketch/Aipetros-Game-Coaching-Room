@@ -157,7 +157,7 @@ export function TrainingRoomStage({ onExit }: TrainingRoomStageProps) {
   });
   const [catalog, setCatalog] = useState<LessonCatalog>({ games: [] });
   const [isLoadModalOpen, setIsLoadModalOpen] = useState(false);
-  const [isVideoConsoleOpen, setIsVideoConsoleOpen] = useState(false);
+  const [isVideoConsoleOpen, setIsVideoConsoleOpen] = useState(true);
   const [ambientRgb, setAmbientRgb] = useState<AmbientColorRGB>({ r: 132, g: 176, b: 224 });
   const [videoPlaying, setVideoPlaying] = useState(true);
   const [videoTime, setVideoTime] = useState(0);
@@ -711,15 +711,15 @@ export function TrainingRoomStage({ onExit }: TrainingRoomStageProps) {
       {selectedStation === 'projector' && (
         <aside
           data-testid="projector-panel"
-          className="absolute z-30 flex flex-col overflow-hidden rounded-2xl border border-white/12 bg-[#060b12]/88 shadow-[0_24px_60px_rgba(0,0,0,0.55)] backdrop-blur-2xl
-                     inset-x-3 bottom-[8.6rem] max-h-[42dvh]
-                     sm:inset-x-auto sm:right-6 sm:top-24 sm:bottom-auto sm:max-h-none sm:h-[min(66dvh,520px)] sm:w-[380px]"
+          className="absolute z-30 flex flex-col overflow-hidden rounded-2xl border border-white/12 bg-[#060b12]/96 shadow-[0_24px_60px_rgba(0,0,0,0.55)] backdrop-blur-2xl
+                     inset-x-2 bottom-[8.4rem] max-h-[58dvh]
+                     sm:inset-x-auto sm:right-6 sm:top-24 sm:bottom-auto sm:max-h-none sm:h-[min(74dvh,620px)] sm:w-[440px]"
         >
           <div className="flex items-center justify-between border-b border-white/10 px-3 py-2">
             <div className="flex items-center gap-2">
               <Film className="h-3.5 w-3.5 text-cyan-300" />
               <span className="text-[11px] font-bold tracking-[0.16em] text-slate-200">
-                PROJECTION CONSOLE
+                PROJECTION
               </span>
             </div>
             <button
@@ -732,54 +732,35 @@ export function TrainingRoomStage({ onExit }: TrainingRoomStageProps) {
             </button>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5 px-3 py-2">
+          <div className="flex items-center gap-1.5 px-3 py-2">
             <button
               type="button"
-              data-testid="projector-power-toggle"
-              onClick={() => (projectorOn ? powerOffProjector() : powerOnProjector())}
-              className="flex items-center gap-1.5 rounded-lg border border-white/12 bg-white/5 px-2 py-1.5 text-[11px] font-semibold text-slate-200"
-            >
-              <Power className="h-3.5 w-3.5 text-cyan-300" />
-              {projectorOn ? 'Power off' : 'Power on'}
-            </button>
-            <button
-              type="button"
-              data-testid="projector-pause-toggle"
-              onClick={togglePause}
-              disabled={!projectorOn}
-              className="flex items-center gap-1.5 rounded-lg border border-white/12 bg-white/5 px-2 py-1.5 text-[11px] font-semibold text-slate-200 disabled:opacity-40"
-            >
-              {projectorState === 'PLAYING_LESSON' ? (
-                <>
-                  <Pause className="h-3.5 w-3.5" /> Pause
-                </>
-              ) : (
-                <>
-                  <Play className="h-3.5 w-3.5" /> Resume
-                </>
-              )}
-            </button>
-            <button
-              type="button"
+              role="switch"
+              aria-checked={roomLightMode === 'classroom'}
+              aria-label="Room Ambient Light"
               data-testid="projector-light-toggle"
               onClick={() =>
                 setTrainingState({
                   roomLightMode: roomLightMode === 'cinema' ? 'classroom' : 'cinema',
                 })
               }
-              className="flex items-center gap-1.5 rounded-lg border border-white/12 bg-white/5 px-2 py-1.5 text-[11px] font-semibold text-slate-200"
+              className="flex shrink-0 items-center gap-1.5 rounded-lg border border-white/12 bg-white/5 px-2 py-1.5 text-[11px] font-semibold text-slate-200"
             >
               <Lightbulb className="h-3.5 w-3.5 text-amber-300" />
               {roomLightMode === 'cinema' ? 'Cinema' : 'Classroom'}
             </button>
+            <span className="min-w-0 flex-1 truncate text-[11px] font-medium text-slate-300">
+              {activeVideo ? activeVideo.title : lesson?.title ?? 'No video loaded'}
+            </span>
             <button
               type="button"
-              data-testid="projector-open-video"
-              onClick={() => setIsVideoConsoleOpen((open) => !open)}
-              className="flex items-center gap-1.5 rounded-lg border border-white/12 bg-white/5 px-2 py-1.5 text-[11px] font-semibold text-slate-200"
+              data-testid="projector-load-video"
+              aria-label="Load Video / URL"
+              onClick={() => setIsLoadModalOpen(true)}
+              className="flex shrink-0 items-center gap-1.5 rounded-lg border border-white/12 bg-white/5 px-2 py-1.5 text-[11px] font-semibold text-slate-200"
             >
               <Film className="h-3.5 w-3.5 text-cyan-300" />
-              {isVideoConsoleOpen ? 'Hide video' : 'Video feed'}
+              Load
             </button>
           </div>
 
