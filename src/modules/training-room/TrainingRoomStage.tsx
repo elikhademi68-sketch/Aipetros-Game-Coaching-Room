@@ -559,21 +559,14 @@ export function TrainingRoomStage({ onExit }: TrainingRoomStageProps) {
 
       {/* Top bar */}
       <header className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-start justify-between gap-2 px-3 pt-[max(0.75rem,env(safe-area-inset-top))] sm:px-6 sm:pt-5">
-        <div className="pointer-events-auto flex items-center gap-2">
-          <button
-            type="button"
-            onClick={onExit}
-            data-testid="training-room-exit"
-            className="flex h-10 items-center gap-1.5 rounded-2xl border border-white/12 bg-[#070c14]/80 px-3 text-[12px] font-semibold text-slate-200 backdrop-blur-xl transition-colors hover:border-white/25 hover:text-white"
-          >
-            <ArrowLeft className="h-4 w-4" />
-            <span>Exit</span>
-          </button>
-          <div className="hidden flex-col sm:flex">
-            <span className="text-[10px] font-bold tracking-[0.24em] text-cyan-300/90">
-              AIPETROS · IMMERSIVE LAB
+        <div className="pointer-events-auto flex items-center gap-2.5">
+          <div className="flex flex-col">
+            <span className="text-[10px] font-bold tracking-[0.28em] text-cyan-300/90">
+              AIGAMERIA
             </span>
-            <span className="text-sm font-semibold text-white">Immersive Training Room</span>
+            <span className="text-sm font-semibold tracking-tight text-white">
+              Game Coaching Room
+            </span>
           </div>
         </div>
 
