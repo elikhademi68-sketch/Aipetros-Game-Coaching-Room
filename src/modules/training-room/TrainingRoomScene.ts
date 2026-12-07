@@ -441,37 +441,28 @@ export class TrainingRoomScene {
     this.paintBoard(true);
   }
 
-  /** A gallery board inside the room: four large game photos, facing the camera. */
+  /**
+   * Four game photos on the one wall band that nothing else uses: above the
+   * projector screen and the board, so no station, screen or frame is covered.
+   */
   private buildPosters(): void {
-    const group = new THREE.Group();
-    group.position.set(-1.35, 1.6, 2.45);
-    group.rotation.y = 0.42;
-
-    const board = new THREE.Mesh(slab(2.3, 1.6, 0.08, 0.03, 0.008), this.materials.darkPanel);
-    board.position.z = -0.05;
-    group.add(board);
-
-    const foot = new THREE.Mesh(slab(2.1, 0.05, 0.5, 0.02, 0.006), this.materials.aluminium);
-    foot.position.set(0, -1.66, 0.14);
-    group.add(foot);
-
-    const stem = new THREE.Mesh(slab(0.09, 1.6, 0.09, 0.02, 0.006), this.materials.aluminium);
-    stem.position.set(0, -0.86, 0.06);
-    group.add(stem);
-
+    const frontZ = ROOM.frontZ + 0.07;
     const frames: Array<{ x: number; y: number; w: number; h: number }> = [
-      { x: -0.56, y: 0.42, w: 1.0, h: 0.64 },
-      { x: 0.56, y: 0.42, w: 0.86, h: 0.58 },
-      { x: -0.56, y: -0.44, w: 0.84, h: 0.6 },
-      { x: 0.56, y: -0.44, w: 1.02, h: 0.66 },
+      { x: -3.0, y: 3.0, w: 0.98, h: 0.56 },
+      { x: -1.6, y: 3.0, w: 0.72, h: 0.5 },
+      { x: 0.6, y: 3.0, w: 1.34, h: 0.56 },
+      { x: 2.6, y: 3.0, w: 0.62, h: 0.46 },
     ];
 
     frames.forEach((frame, index) => {
+      const group = new THREE.Group();
+      group.position.set(frame.x, frame.y, frontZ);
+
       const border = new THREE.Mesh(
-        slab(frame.w + 0.08, frame.h + 0.08, 0.05, 0.02, 0.006),
+        slab(frame.w + 0.09, frame.h + 0.09, 0.05, 0.02, 0.006),
         this.materials.aluminium,
       );
-      border.position.set(frame.x, frame.y, 0.0);
+      border.position.z = -0.02;
       group.add(border);
 
       const cachedPhoto = this.posterPhotos.get(`${this.genre}:${index % 3}`);
@@ -488,11 +479,11 @@ export class TrainingRoomScene {
       this.loadPosterPhoto(faceMaterial, index);
 
       const face = new THREE.Mesh(new THREE.PlaneGeometry(frame.w, frame.h), faceMaterial);
-      face.position.set(frame.x, frame.y, 0.03);
+      face.position.z = 0.014;
       group.add(face);
-    });
 
-    this.scene.add(group);
+      this.scene.add(group);
+    });
   }
 
   /** Swap a frame's procedural print for the genre's real game art. */
