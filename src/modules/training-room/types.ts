@@ -6,6 +6,7 @@
  */
 
 import type { DeviceType } from '../gamepad/types/trainer';
+import type { RoomGenre } from './roomGenres';
 import type { SkillControllerPayload } from '../../types/api';
 import type { VideoSource } from '../projector/utils/media';
 
@@ -63,6 +64,8 @@ export interface LessonView {
 }
 
 export interface TrainingState {
+  /** Room genre — re-dresses palette and posters, never the layout. */
+  roomGenre: RoomGenre;
   /** Entry / navigation */
   selectedPlatform: PlatformId;
   selectedStation: StationId | null;

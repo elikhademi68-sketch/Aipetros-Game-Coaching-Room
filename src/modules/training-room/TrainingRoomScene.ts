@@ -15,11 +15,13 @@ import {
   buildProjectorStation,
   buildWhiteboardStation,
   collectInteractives,
+  slab,
   type ConsoleStation,
   type ProjectorStation,
   type WhiteboardStation,
 } from './roomBuilders';
 import { buildMaterials, type RoomMaterialSet } from './roomTextures';
+import { GENRE_THEMES, posterTexture, type RoomGenre } from './roomGenres';
 import { BoardSurface, ScreenSurface } from './surfacePainters';
 import type {
   InstructorView,
@@ -155,6 +157,8 @@ export class TrainingRoomScene {
     target: CAMERA_POSES.overview.target.clone(),
   };
   private cameraT = 1;
+  private readonly posterMaterials: THREE.MeshStandardMaterial[] = [];
+  private genre: RoomGenre = 'strategy';
   private currentTarget: StationId | null = null;
   private lookAt = CAMERA_POSES.overview.target.clone();
 
@@ -277,6 +281,9 @@ export class TrainingRoomScene {
     this.scene.add(this.hoverRing);
     this.disposables.push(ringMaterial, this.hoverRing.geometry as unknown as { dispose: () => void });
 
+    this.buildPosters();
+    this.setGenre(this.genre);
+
     this.onPointerDown = (event: PointerEvent) => {
       this.pointerDownAt = { x: event.clientX, y: event.clientY, t: performance.now() };
     };
@@ -377,6 +384,83 @@ export class TrainingRoomScene {
   setRoomLightMode(mode: 'cinema' | 'classroom'): void {
     this.lightMode = mode;
     this.paintScreen(true);
+  }
+
+  /**
+   * Re-dress the same studio for a genre: palette, lighting and wall posters.
+   * Geometry never moves, so the three stations stay where they are.
+   */
+  setGenre(genre: RoomGenre): void {
+    this.genre = genre;
+    const theme = GENRE_THEMES[genre];
+
+    if (this.scene.background instanceof THREE.Color) {
+      this.scene.background.set(theme.bg);
+    }
+    if (this.scene.fog instanceof THREE.Fog) {
+      this.scene.fog.color.set(theme.bg);
+    }
+
+    this.materials.wall.color.set(theme.wallTint);
+    this.materials.floor.color.set(theme.floorTint);
+    this.materials.trimLight.color.set(theme.accent);
+    this.materials.accentLight.color.set(theme.accent);
+    this.materials.accentLight.emissive.set(theme.accent);
+
+    this.ambient.color.set(theme.ambient);
+    this.hemisphere.color.set(theme.accent);
+    this.hemisphere.groundColor.set(theme.bg);
+    this.keyLight.color.set(theme.keyLight);
+    this.boardFill.color.set(theme.accent);
+    this.screenGlow.color.set(theme.accent);
+
+    this.posterMaterials.forEach((material, index) => {
+      material.map = posterTexture(genre, index);
+      material.emissive.set(theme.accent);
+      material.needsUpdate = true;
+    });
+
+    this.paintScreen(true);
+    this.paintBoard(true);
+  }
+
+  /** Framed genre posters along both side walls of the studio. */
+  private buildPosters(): void {
+    const frames: Array<{ x: number; z: number; rotationY: number }> = [
+      { x: -ROOM.width / 2 + 0.07, z: -2.4, rotationY: Math.PI / 2 },
+      { x: -ROOM.width / 2 + 0.07, z: 0.4, rotationY: Math.PI / 2 },
+      { x: -ROOM.width / 2 + 0.07, z: 3.2, rotationY: Math.PI / 2 },
+      { x: ROOM.width / 2 - 0.07, z: 4.4, rotationY: -Math.PI / 2 },
+    ];
+
+    frames.forEach((frame, index) => {
+      const group = new THREE.Group();
+      group.position.set(frame.x, 1.92, frame.z);
+      group.rotation.y = frame.rotationY;
+
+      const border = new THREE.Mesh(
+        slab(1.16, 1.66, 0.05, 0.02, 0.008),
+        this.materials.aluminium,
+      );
+      border.position.z = -0.02;
+      group.add(border);
+
+      const faceMaterial = new THREE.MeshStandardMaterial({
+        map: posterTexture(this.genre, index),
+        roughness: 0.82,
+        metalness: 0.04,
+        emissive: new THREE.Color(GENRE_THEMES[this.genre].accent),
+        emissiveIntensity: 0.08,
+      });
+      this.posterMaterials.push(faceMaterial);
+      this.disposables.push(faceMaterial);
+
+      const face = new THREE.Mesh(new THREE.PlaneGeometry(1.04, 1.54), faceMaterial);
+      face.position.z = 0.012;
+      group.add(face);
+
+      this.scene.add(group);
+    });
   }
 
   setPlatform(platform: PlatformId): void {

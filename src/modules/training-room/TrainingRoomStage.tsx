@@ -29,6 +29,7 @@ import {
   X,
 } from 'lucide-react';
 import { TrainingRoomScene } from './TrainingRoomScene';
+import { GENRE_THEMES, ROOM_GENRES, type RoomGenre } from './roomGenres';
 // The gamepad app's own glass styling ships with the trainer and is needed by
 // its HUD (vision-glass surfaces, studio scrollbars).
 import '../gamepad/index.css';
@@ -159,6 +160,7 @@ export function TrainingRoomStage({ onExit }: TrainingRoomStageProps) {
   const projectorState = useTrainingState((state) => state.projectorState);
   const selectedStation = useTrainingState((state) => state.selectedStation);
   const roomLightMode = useTrainingState((state) => state.roomLightMode);
+  const roomGenre = useTrainingState((state) => state.roomGenre);
   const lessonStatus = useTrainingState((state) => state.lessonStatus);
   const lessonError = useTrainingState((state) => state.lessonError);
   const platform = useTrainingState((state) => state.selectedPlatform);
@@ -233,6 +235,7 @@ export function TrainingRoomStage({ onExit }: TrainingRoomStageProps) {
     scene.setStep(initial.currentLessonStep);
     scene.setProjectorState(initial.projectorState);
     scene.setRoomLightMode(initial.roomLightMode);
+    scene.setGenre(initial.roomGenre);
     scene.setPlatform(initial.selectedPlatform);
     scene.start();
 
@@ -252,6 +255,10 @@ export function TrainingRoomStage({ onExit }: TrainingRoomStageProps) {
   useEffect(() => {
     sceneRef.current?.setStep(stepIndex);
   }, [stepIndex]);
+
+  useEffect(() => {
+    sceneRef.current?.setGenre(roomGenre);
+  }, [roomGenre]);
 
   useEffect(() => {
     sceneRef.current?.setProjectorState(projectorState);
@@ -616,6 +623,45 @@ export function TrainingRoomStage({ onExit }: TrainingRoomStageProps) {
             (lessonStatus === 'loading'
               ? 'Loading lesson context…'
               : 'Tap the projector, the whiteboard or a console')}
+        </div>
+      </div>
+
+      {/* Room genres — only the palette and the wall posters change */}
+      <div className="pointer-events-none absolute inset-x-0 top-[calc(env(safe-area-inset-top)+7.1rem)] z-10 flex justify-center px-3">
+        <div
+          data-testid="room-genre-bar"
+          className="pointer-events-auto flex max-w-full gap-1 overflow-x-auto rounded-2xl border border-white/10 bg-[#060b12]/72 p-1 backdrop-blur-2xl"
+        >
+          {ROOM_GENRES.map((genre: RoomGenre) => {
+            const theme = GENRE_THEMES[genre];
+            const active = roomGenre === genre;
+            return (
+              <button
+                key={genre}
+                type="button"
+                data-testid={`room-genre-${genre}`}
+                aria-pressed={active}
+                onClick={() => setTrainingState({ roomGenre: genre })}
+                className={`flex shrink-0 items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-[10.5px] font-semibold transition-colors ${
+                  active ? 'text-white' : 'text-slate-300/85 hover:text-white'
+                }`}
+                style={
+                  active
+                    ? {
+                        backgroundColor: `#${theme.accent.toString(16).padStart(6, '0')}2e`,
+                        boxShadow: `inset 0 0 0 1px #${theme.accent.toString(16).padStart(6, '0')}80`,
+                      }
+                    : undefined
+                }
+              >
+                <span
+                  className="h-1.5 w-1.5 rounded-full"
+                  style={{ backgroundColor: `#${theme.accent.toString(16).padStart(6, '0')}` }}
+                />
+                {theme.label}
+              </button>
+            );
+          })}
         </div>
       </div>
 
