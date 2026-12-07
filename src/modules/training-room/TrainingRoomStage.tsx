@@ -200,16 +200,13 @@ export function TrainingRoomStage({ onExit }: TrainingRoomStageProps) {
 
       const seed = fallbackLesson();
       if (controller.signal.aborted) return;
+      // Nothing is written into the room here: it waits for the API payload.
       setTrainingState({
         activeLesson: seed,
         currentLessonStep: 0,
         lessonStatus: 'ready',
-        instructorState: instructorForLesson(seed),
-        trainingProgress: {
-          completedSteps: 0,
-          totalSteps: seed.steps.length,
-          lastJudgement: null,
-        },
+        lessonError: null,
+        trainingProgress: { completedSteps: 0, totalSteps: 0, lastJudgement: null },
       });
     })();
 

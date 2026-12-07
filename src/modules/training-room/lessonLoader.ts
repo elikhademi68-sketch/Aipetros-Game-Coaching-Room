@@ -97,9 +97,28 @@ function lessonFromTutorial(tutorialId: keyof typeof BUILT_IN_TUTORIALS): Lesson
   };
 }
 
-/** Fallback lesson when nothing live answers — projector repo tutorial content. */
+/**
+ * An empty lesson. The room ships with no text of its own: every title,
+ * instructor, chapter and video comes from the AIPETROS API at runtime.
+ */
 export function fallbackLesson(): LessonView {
-  return lessonFromTutorial('wave-optics');
+  return {
+    source: 'live-api',
+    gameId: '',
+    gameName: '',
+    topicId: '',
+    code: '',
+    title: '',
+    summary: '',
+    difficulty: '',
+    accentHex: DEFAULT_ACCENT,
+    steps: [],
+    video: null,
+    chapters: [],
+    voiceExplanation: '',
+    controllerSequences: null,
+    controllerModels: null,
+  };
 }
 
 export interface LessonCatalog {
