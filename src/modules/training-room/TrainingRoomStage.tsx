@@ -669,10 +669,10 @@ export function TrainingRoomStage({ onExit }: TrainingRoomStageProps) {
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0">
               <p className="truncate text-[10px] font-bold tracking-[0.16em] text-cyan-300/90">
-                {lesson ? lesson.code.toUpperCase() : 'NO LESSON'}
+                {lesson ? lesson.code.toUpperCase() : ''}
               </p>
               <p className="truncate text-[13px] font-semibold text-white sm:text-sm">
-                {activeStep ? `${activeStep.index}. ${activeStep.title}` : lesson?.title ?? 'Standby'}
+                {activeStep ? `${activeStep.index}. ${activeStep.title}` : lesson?.title ?? 'Waiting for lesson data…'}
               </p>
             </div>
             <div className="flex shrink-0 items-center gap-1">
@@ -782,13 +782,13 @@ export function TrainingRoomStage({ onExit }: TrainingRoomStageProps) {
           <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
             <article className="rounded-xl bg-[#eef4fa] p-3 text-[#0a1220] shadow-[inset_0_1px_0_rgba(255,255,255,0.6)]">
               <p className="text-[9px] font-bold tracking-[0.18em] text-slate-500 uppercase">
-                {(lesson?.code || 'Lesson').toUpperCase()} · {lesson?.title ?? 'No lesson loaded'}
+                {(lesson?.code ?? '').toUpperCase()}{lesson?.title ? ` · ${lesson.title}` : ''}
               </p>
               <p
                 className="mt-1.5 text-[13.5px] leading-snug font-bold"
                 data-testid="whiteboard-heading"
               >
-                {activeStep ? activeStep.title : 'Standby'}
+                {activeStep ? activeStep.title : lesson?.title ?? ''}
               </p>
               {activeStep?.detail && (
                 <p className="mt-1 text-[11.5px] leading-snug text-slate-600">{activeStep.detail}</p>

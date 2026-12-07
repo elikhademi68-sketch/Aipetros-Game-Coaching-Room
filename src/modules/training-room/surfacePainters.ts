@@ -136,7 +136,7 @@ export class ScreenSurface {
       ctx.fillStyle = 'rgba(160,180,200,0.28)';
       ctx.font = '600 22px ui-sans-serif, system-ui, sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText('PROJECTION SURFACE · STANDBY', w / 2, h / 2);
+      ctx.fillText('PROJECTION SURFACE', w / 2, h / 2);
       this.texture.needsUpdate = true;
       return;
     }
@@ -190,7 +190,7 @@ export class ScreenSurface {
       ctx.fillStyle = 'rgba(190,210,225,0.62)';
       ctx.font = '500 24px ui-sans-serif, system-ui, sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText('No lesson loaded', w / 2, h / 2);
+      ctx.fillText('WAITING FOR LESSON DATA', w / 2, h / 2);
       this.texture.needsUpdate = true;
       return;
     }
