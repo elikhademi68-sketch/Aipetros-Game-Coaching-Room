@@ -199,7 +199,7 @@ export class TrainingRoomScene {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.34;
+    this.renderer.toneMappingExposure = 1.16;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
@@ -268,7 +268,7 @@ export class TrainingRoomScene {
       { x: 2.4, y: 3.05, z: 1.8 },
       { x: 0, y: 3.1, z: 4.6 },
     ]) {
-      const light = new THREE.PointLight(0xf4efe2, 26, 12, 2);
+      const light = new THREE.PointLight(0xf4efe2, 11, 11, 2);
       light.position.set(strip.x, strip.y, strip.z);
       this.scene.add(light);
     }
@@ -444,13 +444,13 @@ export class TrainingRoomScene {
   /** Framed game art on the front wall, four frames in four different sizes. */
   private buildPosters(): void {
     const frontZ = ROOM.frontZ + 0.07;
-    // Three frames sit above the two stations (the only free wall band in the
-    // camera framing) and the fourth on the right wall edge, each a different size.
+    // A gallery band of four frames sits above the two wall stations, each a
+    // different width, so nothing is covered and all four stay in the framing.
     const frames: Array<{ x: number; y: number; w: number; h: number }> = [
-      { x: -3.1, y: 2.96, w: 1.16, h: 0.54 },
-      { x: -1.55, y: 2.9, w: 0.62, h: 0.72 },
-      { x: 0.85, y: 2.94, w: 0.92, h: 0.58 },
-      { x: 2.75, y: 2.96, w: 1.42, h: 0.5 },
+      { x: -2.95, y: 2.99, w: 1.05, h: 0.44 },
+      { x: -1.55, y: 2.99, w: 0.7, h: 0.44 },
+      { x: 0.55, y: 2.99, w: 1.35, h: 0.44 },
+      { x: 2.65, y: 2.99, w: 0.6, h: 0.44 },
     ];
 
     frames.forEach((frame, index) => {
