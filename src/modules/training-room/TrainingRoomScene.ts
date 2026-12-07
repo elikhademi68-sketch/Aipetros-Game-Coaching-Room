@@ -158,6 +158,7 @@ export class TrainingRoomScene {
   };
   private cameraT = 1;
   private readonly posterMaterials: THREE.MeshStandardMaterial[] = [];
+  private readonly posterPhotos = new Map<string, THREE.Texture>();
   private genre: RoomGenre = 'strategy';
   private currentTarget: StationId | null = null;
   private lookAt = CAMERA_POSES.overview.target.clone();
@@ -426,39 +427,40 @@ export class TrainingRoomScene {
     this.paintBoard(true);
   }
 
-  /** Framed genre posters along both side walls of the studio. */
+  /** Framed game art on the front wall, four frames in four different sizes. */
   private buildPosters(): void {
-    const frames: Array<{ x: number; z: number; rotationY: number }> = [
-      { x: -ROOM.width / 2 + 0.07, z: -2.4, rotationY: Math.PI / 2 },
-      { x: -ROOM.width / 2 + 0.07, z: 0.4, rotationY: Math.PI / 2 },
-      { x: -ROOM.width / 2 + 0.07, z: 3.2, rotationY: Math.PI / 2 },
-      { x: ROOM.width / 2 - 0.07, z: 4.4, rotationY: -Math.PI / 2 },
+    const frontZ = ROOM.frontZ + 0.07;
+    const frames: Array<{ x: number; y: number; w: number; h: number }> = [
+      { x: -3.15, y: 1.95, w: 0.66, h: 0.94 },
+      { x: -2.15, y: 2.62, w: 1.26, h: 0.78 },
+      { x: 1.55, y: 2.66, w: 0.9, h: 0.62 },
+      { x: 3.05, y: 1.98, w: 1.0, h: 0.7 },
     ];
 
     frames.forEach((frame, index) => {
       const group = new THREE.Group();
-      group.position.set(frame.x, 1.92, frame.z);
-      group.rotation.y = frame.rotationY;
+      group.position.set(frame.x, frame.y, frontZ);
 
       const border = new THREE.Mesh(
-        slab(1.16, 1.66, 0.05, 0.02, 0.008),
+        slab(frame.w + 0.1, frame.h + 0.1, 0.04, 0.02, 0.006),
         this.materials.aluminium,
       );
-      border.position.z = -0.02;
+      border.position.z = -0.015;
       group.add(border);
 
       const faceMaterial = new THREE.MeshStandardMaterial({
         map: posterTexture(this.genre, index),
-        roughness: 0.82,
-        metalness: 0.04,
+        color: 0xffffff,
+        roughness: 0.62,
+        metalness: 0.0,
         emissive: new THREE.Color(GENRE_THEMES[this.genre].accent),
-        emissiveIntensity: 0.04,
+        emissiveIntensity: 0.05,
       });
       this.posterMaterials.push(faceMaterial);
       this.disposables.push(faceMaterial);
       this.loadPosterPhoto(faceMaterial, index);
 
-      const face = new THREE.Mesh(new THREE.PlaneGeometry(1.04, 1.54), faceMaterial);
+      const face = new THREE.Mesh(new THREE.PlaneGeometry(frame.w, frame.h), faceMaterial);
       face.position.z = 0.012;
       group.add(face);
 
@@ -470,12 +472,22 @@ export class TrainingRoomScene {
   private loadPosterPhoto(material: THREE.MeshStandardMaterial, index: number): void {
     const urls = GENRE_THEMES[this.genre].posterUrls;
     if (!urls.length) return;
-    const url = urls[index % urls.length];
     const genre = this.genre;
-    new THREE.TextureLoader().load(url, (texture) => {
-      if (this.disposed || this.genre !== genre) return;
+    const slot = index % urls.length;
+    const key = `${genre}:${slot}`;
+    const cached = this.posterPhotos.get(key);
+    if (cached) {
+      material.map = cached;
+      material.color.set(0xffffff);
+      material.needsUpdate = true;
+      return;
+    }
+    new THREE.TextureLoader().load(urls[slot], (texture) => {
       texture.colorSpace = THREE.SRGBColorSpace;
       texture.anisotropy = 4;
+      this.posterPhotos.set(key, texture);
+      if (this.disposed || this.genre !== genre) return;
+      material.color.set(0xffffff);
       material.map = texture;
       material.needsUpdate = true;
     });

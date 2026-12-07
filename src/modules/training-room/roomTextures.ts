@@ -201,10 +201,10 @@ export function buildMaterials(): RoomMaterialSet {
       metalness: 0.22,
     }),
     wall: new THREE.MeshStandardMaterial({
-      color: 0xf6f1e4,
-      map: creamWallTexture(),
-      roughness: 0.74,
-      metalness: 0.04,
+      color: 0x1a1f28,
+      map: wallTexture(),
+      roughness: 0.68,
+      metalness: 0.12,
     }),
     ceiling: new THREE.MeshStandardMaterial({
       color: 0x141a22,
