@@ -609,25 +609,20 @@ export function TrainingRoomStage({ onExit }: TrainingRoomStageProps) {
         </div>
       </header>
 
-      {/* Station hint / hover affordance */}
-      <div className="pointer-events-none absolute inset-x-0 top-[calc(env(safe-area-inset-top)+4.6rem)] z-10 flex justify-center px-4">
-        <div
-          className={`rounded-full border px-3.5 py-1.5 text-[11px] font-semibold tracking-wide backdrop-blur-xl transition-all ${
-            hoverLabel
-              ? 'border-cyan-400/50 bg-cyan-500/15 text-cyan-100 opacity-100'
-              : 'border-white/10 bg-[#060b12]/70 text-slate-300/80 opacity-90'
-          }`}
-          data-testid="training-hover-hint"
-        >
-          {hoverLabel ??
-            (lessonStatus === 'loading'
-              ? 'Loading lesson context…'
-              : 'Tap the projector, the whiteboard or a console')}
+      {/* Hover affordance — only while a station is under the pointer */}
+      {hoverLabel && (
+        <div className="pointer-events-none absolute inset-x-0 top-[calc(env(safe-area-inset-top)+4.4rem)] z-10 flex justify-center px-4">
+          <div
+            className="rounded-full border border-cyan-400/50 bg-cyan-500/15 px-3.5 py-1.5 text-[11px] font-semibold tracking-wide text-cyan-100 backdrop-blur-xl"
+            data-testid="training-hover-hint"
+          >
+            {hoverLabel}
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Room genres — only the palette and the wall posters change */}
-      <div className="pointer-events-none absolute inset-x-0 top-[calc(env(safe-area-inset-top)+7.1rem)] z-10 flex justify-center px-3">
+      <div className="pointer-events-none absolute inset-x-0 bottom-[9.6rem] z-10 flex justify-center px-3">
         <div
           data-testid="room-genre-bar"
           className="pointer-events-auto flex max-w-full gap-1 overflow-x-auto rounded-2xl border border-white/10 bg-[#060b12]/72 p-1 backdrop-blur-2xl"
