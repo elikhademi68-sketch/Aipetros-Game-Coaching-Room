@@ -160,7 +160,7 @@ export function TrainingRoomStage({ onExit }: TrainingRoomStageProps) {
   const projectorState = useTrainingState((state) => state.projectorState);
   const selectedStation = useTrainingState((state) => state.selectedStation);
   const roomLightMode = useTrainingState((state) => state.roomLightMode);
-  const roomGenre = useTrainingState((state) => state.roomGenre);
+  const roomGenre = useTrainingState((state) => state.roomGenre) ?? 'strategy';
   const lessonStatus = useTrainingState((state) => state.lessonStatus);
   const lessonError = useTrainingState((state) => state.lessonError);
   const platform = useTrainingState((state) => state.selectedPlatform);
@@ -633,7 +633,7 @@ export function TrainingRoomStage({ onExit }: TrainingRoomStageProps) {
           className="pointer-events-auto flex max-w-full gap-1 overflow-x-auto rounded-2xl border border-white/10 bg-[#060b12]/72 p-1 backdrop-blur-2xl"
         >
           {ROOM_GENRES.map((genre: RoomGenre) => {
-            const theme = GENRE_THEMES[genre];
+            const theme = GENRE_THEMES[genre] ?? GENRE_THEMES.strategy;
             const active = roomGenre === genre;
             return (
               <button

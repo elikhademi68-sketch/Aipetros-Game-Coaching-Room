@@ -391,8 +391,9 @@ export class TrainingRoomScene {
    * Geometry never moves, so the three stations stay where they are.
    */
   setGenre(genre: RoomGenre): void {
-    this.genre = genre;
-    const theme = GENRE_THEMES[genre];
+    // A persisted state from before genres existed has no genre yet.
+    const theme = GENRE_THEMES[genre] ?? GENRE_THEMES.strategy;
+    this.genre = theme.id;
 
     if (this.scene.background instanceof THREE.Color) {
       this.scene.background.set(theme.bg);

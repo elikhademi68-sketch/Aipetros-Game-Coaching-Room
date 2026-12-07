@@ -106,6 +106,7 @@ export interface TrainingState {
 }
 
 export const INITIAL_TRAINING_STATE: TrainingState = {
+  roomGenre: 'strategy',
   selectedPlatform: 'ps5',
   selectedStation: null,
   activeLesson: null,
