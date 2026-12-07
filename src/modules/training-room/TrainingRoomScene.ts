@@ -441,54 +441,54 @@ export class TrainingRoomScene {
     this.paintBoard(true);
   }
 
-  /** A standing gallery easel just inside the room, four large game photos. */
+  /** A gallery board inside the room: four large game photos, facing the camera. */
   private buildPosters(): void {
     const group = new THREE.Group();
-    group.position.set(-1.95, 0, 2.0);
-    group.rotation.y = 0.22;
+    group.position.set(-1.35, 1.6, 2.45);
+    group.rotation.y = 0.42;
 
-    const mastLeft = new THREE.Mesh(slab(0.08, 2.92, 0.07, 0.02, 0.006), this.materials.aluminium);
-    mastLeft.position.set(-0.6, 1.46, 0);
-    group.add(mastLeft);
+    const board = new THREE.Mesh(slab(2.3, 1.6, 0.08, 0.03, 0.008), this.materials.darkPanel);
+    board.position.z = -0.05;
+    group.add(board);
 
-    const mastRight = mastLeft.clone();
-    mastRight.position.x = 0.6;
-    group.add(mastRight);
-
-    const foot = new THREE.Mesh(slab(1.34, 0.05, 0.56, 0.02, 0.006), this.materials.aluminium);
-    foot.position.set(0, 0.035, 0.12);
+    const foot = new THREE.Mesh(slab(2.1, 0.05, 0.5, 0.02, 0.006), this.materials.aluminium);
+    foot.position.set(0, -1.66, 0.14);
     group.add(foot);
 
-    const frames: Array<{ y: number; w: number; h: number }> = [
-      { y: 0.7, w: 0.94, h: 0.58 },
-      { y: 1.36, w: 0.8, h: 0.5 },
-      { y: 2.0, w: 1.04, h: 0.6 },
-      { y: 2.64, w: 0.88, h: 0.54 },
+    const stem = new THREE.Mesh(slab(0.09, 1.6, 0.09, 0.02, 0.006), this.materials.aluminium);
+    stem.position.set(0, -0.86, 0.06);
+    group.add(stem);
+
+    const frames: Array<{ x: number; y: number; w: number; h: number }> = [
+      { x: -0.56, y: 0.42, w: 1.0, h: 0.64 },
+      { x: 0.56, y: 0.42, w: 0.86, h: 0.58 },
+      { x: -0.56, y: -0.44, w: 0.84, h: 0.6 },
+      { x: 0.56, y: -0.44, w: 1.02, h: 0.66 },
     ];
 
     frames.forEach((frame, index) => {
       const border = new THREE.Mesh(
-        slab(frame.w + 0.1, frame.h + 0.1, 0.05, 0.02, 0.006),
+        slab(frame.w + 0.08, frame.h + 0.08, 0.05, 0.02, 0.006),
         this.materials.aluminium,
       );
-      border.position.set(0, frame.y, -0.02);
+      border.position.set(frame.x, frame.y, 0.0);
       group.add(border);
 
       const cachedPhoto = this.posterPhotos.get(`${this.genre}:${index % 3}`);
       const faceMaterial = new THREE.MeshStandardMaterial({
         map: cachedPhoto ?? null,
         color: cachedPhoto ? 0xffffff : 0x0d1219,
-        roughness: 0.55,
+        roughness: 0.5,
         metalness: 0.0,
         emissive: new THREE.Color(GENRE_THEMES[this.genre].accent),
-        emissiveIntensity: 0.1,
+        emissiveIntensity: 0.12,
       });
       this.posterMaterials.push(faceMaterial);
       this.disposables.push(faceMaterial);
       this.loadPosterPhoto(faceMaterial, index);
 
       const face = new THREE.Mesh(new THREE.PlaneGeometry(frame.w, frame.h), faceMaterial);
-      face.position.set(0, frame.y, 0.014);
+      face.position.set(frame.x, frame.y, 0.03);
       group.add(face);
     });
 
