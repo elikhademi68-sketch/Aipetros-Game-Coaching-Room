@@ -618,11 +618,11 @@ export function TrainingRoomStage({ onExit }: TrainingRoomStageProps) {
         </div>
       )}
 
-      {/* Room genres — only the palette and the wall posters change */}
-      <div className="pointer-events-none absolute inset-x-0 bottom-[9.6rem] z-10 flex justify-center px-3">
+      {/* Room genres — top right, under the status pill */}
+      <div className="pointer-events-none absolute right-2 top-[calc(env(safe-area-inset-top)+4.1rem)] z-20 flex max-w-[62%] justify-end px-1">
         <div
           data-testid="room-genre-bar"
-          className="pointer-events-auto flex max-w-full gap-1 overflow-x-auto rounded-2xl border border-white/10 bg-[#060b12]/72 p-1 backdrop-blur-2xl"
+          className="pointer-events-auto flex flex-wrap justify-end gap-1 rounded-2xl border border-white/10 bg-[#060b12]/72 p-1 backdrop-blur-2xl"
         >
           {ROOM_GENRES.map((genre: RoomGenre) => {
             const theme = GENRE_THEMES[genre] ?? GENRE_THEMES.strategy;
@@ -657,8 +657,8 @@ export function TrainingRoomStage({ onExit }: TrainingRoomStageProps) {
         </div>
       </div>
 
-      {/* Lesson step rail + station chips */}
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-col gap-2 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 sm:pb-5">
+      {/* Bottom dock removed — the three stations are physical objects in the room. */}
+      <div className="hidden">
         {lessonError && (
           <div className="pointer-events-auto rounded-xl border border-rose-400/40 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-100">
             {lessonError}
@@ -758,7 +758,7 @@ export function TrainingRoomStage({ onExit }: TrainingRoomStageProps) {
         <aside
           data-testid="whiteboard-panel"
           className="absolute z-30 flex flex-col overflow-hidden rounded-2xl border border-white/12 bg-[#060b12]/96 shadow-[0_24px_60px_rgba(0,0,0,0.55)] backdrop-blur-2xl
-                     inset-x-2 bottom-[8.4rem] max-h-[52dvh]
+                     inset-x-2 bottom-[max(0.75rem,env(safe-area-inset-bottom))] max-h-[52dvh]
                      sm:inset-x-auto sm:right-6 sm:top-24 sm:bottom-auto sm:max-h-none sm:h-[min(70dvh,560px)] sm:w-[400px]"
         >
           <div className="flex items-center justify-between border-b border-white/10 px-3 py-2">
@@ -848,7 +848,7 @@ export function TrainingRoomStage({ onExit }: TrainingRoomStageProps) {
         <aside
           data-testid="projector-panel"
           className="absolute z-30 flex flex-col overflow-hidden rounded-2xl border border-white/12 bg-[#05070b]/97 shadow-[0_24px_60px_rgba(0,0,0,0.6)] backdrop-blur-2xl
-                     inset-x-2 top-[calc(env(safe-area-inset-top)+4.4rem)] bottom-[8.4rem]
+                     inset-x-2 top-[calc(env(safe-area-inset-top)+4.4rem)] bottom-[max(0.75rem,env(safe-area-inset-bottom))]
                      sm:inset-x-auto sm:right-5 sm:top-20 sm:bottom-auto sm:h-[min(82dvh,700px)] sm:w-[min(94vw,560px)]"
         >
           <button
