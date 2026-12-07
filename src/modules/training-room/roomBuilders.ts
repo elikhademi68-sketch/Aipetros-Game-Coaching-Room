@@ -591,7 +591,9 @@ export function buildConsoleStation(materials: RoomMaterialSet): ConsoleStation 
   const group = new THREE.Group();
   group.name = 'zone-console';
 
-  const center = new THREE.Vector3(2.55, 0, 1.15);
+  // Kept near the room's centre and close to the camera, so the island and its
+  // four pedestals fall inside the fixed framing on every screen.
+  const center = new THREE.Vector3(1.72, 0, 0.45);
 
   // Console island: dark plinth with an aluminium lip and glass front.
   const desk = new THREE.Mesh(slab(2.7, 0.72, 1.15, 0.06, 0.014), materials.darkPanel);

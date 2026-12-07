@@ -55,8 +55,8 @@ const CAMERA_POSES: Record<'overview' | StationId, CameraPose> = {
     target: new THREE.Vector3(1.95, 1.72, -4.4),
   },
   console: {
-    position: new THREE.Vector3(1.1, 1.62, 4.1),
-    target: new THREE.Vector3(2.55, 1.05, 1.1),
+    position: new THREE.Vector3(0.55, 1.58, 3.55),
+    target: new THREE.Vector3(1.72, 1.0, 0.45),
   },
 };
 
@@ -359,7 +359,7 @@ export class TrainingRoomScene {
     // The horizontal field of view is kept constant on every screen, so a phone,
     // a tablet and a desktop all show the same width of the studio; the vertical
     // field follows from the viewport's aspect ratio and fills it edge to edge.
-    const horizontalFov = THREE.MathUtils.degToRad(42);
+    const horizontalFov = THREE.MathUtils.degToRad(56);
     this.camera.aspect = aspect;
     this.camera.fov = THREE.MathUtils.radToDeg(
       2 * Math.atan(Math.tan(horizontalFov / 2) / Math.max(0.2, aspect)),
