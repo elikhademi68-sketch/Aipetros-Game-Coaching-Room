@@ -430,7 +430,8 @@ export class TrainingRoomScene {
     this.screenGlow.color.set(theme.accent);
 
     this.posterMaterials.forEach((material, index) => {
-      material.map = posterTexture(genre, index);
+      const photo = this.posterPhotos.get(`${theme.id}:${index % 3}`);
+      material.map = photo ?? posterTexture(theme.id, index);
       material.emissive.set(theme.accent);
       material.needsUpdate = true;
       this.loadPosterPhoto(material, index);
@@ -443,11 +444,13 @@ export class TrainingRoomScene {
   /** Framed game art on the front wall, four frames in four different sizes. */
   private buildPosters(): void {
     const frontZ = ROOM.frontZ + 0.07;
+    // Three frames sit above the two stations (the only free wall band in the
+    // camera framing) and the fourth on the right wall edge, each a different size.
     const frames: Array<{ x: number; y: number; w: number; h: number }> = [
-      { x: -3.15, y: 1.95, w: 0.66, h: 0.94 },
-      { x: -2.15, y: 2.62, w: 1.26, h: 0.78 },
-      { x: 1.55, y: 2.66, w: 0.9, h: 0.62 },
-      { x: 3.05, y: 1.98, w: 1.0, h: 0.7 },
+      { x: -3.1, y: 2.96, w: 1.16, h: 0.54 },
+      { x: -1.55, y: 2.9, w: 0.62, h: 0.72 },
+      { x: 0.85, y: 2.94, w: 0.92, h: 0.58 },
+      { x: 2.75, y: 2.96, w: 1.42, h: 0.5 },
     ];
 
     frames.forEach((frame, index) => {
@@ -461,9 +464,10 @@ export class TrainingRoomScene {
       border.position.z = -0.015;
       group.add(border);
 
+      const cachedPhoto = this.posterPhotos.get(`${this.genre}:${index % 3}`);
       const faceMaterial = new THREE.MeshStandardMaterial({
-        map: posterTexture(this.genre, index),
-        color: 0xffffff,
+        map: cachedPhoto ?? null,
+        color: cachedPhoto ? 0xffffff : 0x0d1219,
         roughness: 0.62,
         metalness: 0.0,
         emissive: new THREE.Color(GENRE_THEMES[this.genre].accent),
