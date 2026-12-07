@@ -441,48 +441,58 @@ export class TrainingRoomScene {
     this.paintBoard(true);
   }
 
-  /** Framed game art on the front wall, four frames in four different sizes. */
+  /** A standing gallery easel just inside the room, four large game photos. */
   private buildPosters(): void {
-    const frontZ = ROOM.frontZ + 0.07;
-    // A gallery band of four frames sits above the two wall stations, each a
-    // different width, so nothing is covered and all four stay in the framing.
-    const frames: Array<{ x: number; y: number; w: number; h: number }> = [
-      { x: -2.95, y: 2.99, w: 1.05, h: 0.44 },
-      { x: -1.55, y: 2.99, w: 0.7, h: 0.44 },
-      { x: 0.55, y: 2.99, w: 1.35, h: 0.44 },
-      { x: 2.65, y: 2.99, w: 0.6, h: 0.44 },
+    const group = new THREE.Group();
+    group.position.set(-1.95, 0, 2.0);
+    group.rotation.y = 0.22;
+
+    const mastLeft = new THREE.Mesh(slab(0.08, 2.92, 0.07, 0.02, 0.006), this.materials.aluminium);
+    mastLeft.position.set(-0.6, 1.46, 0);
+    group.add(mastLeft);
+
+    const mastRight = mastLeft.clone();
+    mastRight.position.x = 0.6;
+    group.add(mastRight);
+
+    const foot = new THREE.Mesh(slab(1.34, 0.05, 0.56, 0.02, 0.006), this.materials.aluminium);
+    foot.position.set(0, 0.035, 0.12);
+    group.add(foot);
+
+    const frames: Array<{ y: number; w: number; h: number }> = [
+      { y: 0.7, w: 0.94, h: 0.58 },
+      { y: 1.36, w: 0.8, h: 0.5 },
+      { y: 2.0, w: 1.04, h: 0.6 },
+      { y: 2.64, w: 0.88, h: 0.54 },
     ];
 
     frames.forEach((frame, index) => {
-      const group = new THREE.Group();
-      group.position.set(frame.x, frame.y, frontZ);
-
       const border = new THREE.Mesh(
-        slab(frame.w + 0.1, frame.h + 0.1, 0.04, 0.02, 0.006),
+        slab(frame.w + 0.1, frame.h + 0.1, 0.05, 0.02, 0.006),
         this.materials.aluminium,
       );
-      border.position.z = -0.015;
+      border.position.set(0, frame.y, -0.02);
       group.add(border);
 
       const cachedPhoto = this.posterPhotos.get(`${this.genre}:${index % 3}`);
       const faceMaterial = new THREE.MeshStandardMaterial({
         map: cachedPhoto ?? null,
         color: cachedPhoto ? 0xffffff : 0x0d1219,
-        roughness: 0.62,
+        roughness: 0.55,
         metalness: 0.0,
         emissive: new THREE.Color(GENRE_THEMES[this.genre].accent),
-        emissiveIntensity: 0.05,
+        emissiveIntensity: 0.1,
       });
       this.posterMaterials.push(faceMaterial);
       this.disposables.push(faceMaterial);
       this.loadPosterPhoto(faceMaterial, index);
 
       const face = new THREE.Mesh(new THREE.PlaneGeometry(frame.w, frame.h), faceMaterial);
-      face.position.z = 0.012;
+      face.position.set(0, frame.y, 0.014);
       group.add(face);
-
-      this.scene.add(group);
     });
+
+    this.scene.add(group);
   }
 
   /** Swap a frame's procedural print for the genre's real game art. */
