@@ -199,12 +199,12 @@ export class TrainingRoomScene {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.toneMappingExposure = 1.34;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
-    this.scene.background = new THREE.Color(0x05070b);
-    this.scene.fog = new THREE.Fog(0x05070b, 12, 26);
+    this.scene.background = new THREE.Color(0x0a0f16);
+    this.scene.fog = new THREE.Fog(0x0d131b, 24, 52);
 
     this.camera = new THREE.PerspectiveCamera(48, 1, 0.1, 60);
     this.camera.position.copy(CAMERA_POSES.overview.position);
@@ -237,13 +237,13 @@ export class TrainingRoomScene {
     this.whiteboard.boardMaterial.needsUpdate = true;
 
     // Lighting rig.
-    this.ambient = new THREE.AmbientLight(0x22303f, 0.55);
+    this.ambient = new THREE.AmbientLight(0x8fa2b8, 1.15);
     this.scene.add(this.ambient);
 
-    this.hemisphere = new THREE.HemisphereLight(0x33465e, 0x05070a, 0.62);
+    this.hemisphere = new THREE.HemisphereLight(0xa8bcd4, 0x2a2620, 1.0);
     this.scene.add(this.hemisphere);
 
-    this.keyLight = new THREE.SpotLight(0xcfe2f5, 58, 16, 0.82, 0.72, 1.5);
+    this.keyLight = new THREE.SpotLight(0xcfe2f5, 105, 18, 0.92, 0.72, 1.5);
     this.keyLight.position.set(0.2, 3.05, -0.6);
     this.keyLight.target.position.set(0.2, 0, -2.2);
     this.keyLight.castShadow = true;
@@ -258,9 +258,20 @@ export class TrainingRoomScene {
     fillLight.position.set(4.1, 2.35, 1.3);
     this.scene.add(fillLight);
 
-    this.boardFill = new THREE.PointLight(0xbfe0ff, 3.2, 6, 2);
+    this.boardFill = new THREE.PointLight(0xbfe0ff, 8, 9, 2);
     this.boardFill.position.set(1.95, 2.5, -3.2);
     this.scene.add(this.boardFill);
+
+    // Soft ceiling light strips so the room reads as a lit studio.
+    for (const strip of [
+      { x: -2.4, y: 3.05, z: -1.6 },
+      { x: 2.4, y: 3.05, z: 1.8 },
+      { x: 0, y: 3.1, z: 4.6 },
+    ]) {
+      const light = new THREE.PointLight(0xf4efe2, 26, 12, 2);
+      light.position.set(strip.x, strip.y, strip.z);
+      this.scene.add(light);
+    }
 
     this.screenGlow = new THREE.PointLight(0x9cc9ff, 0, 9, 2);
     this.screenGlow.position.copy(this.projector.screenCenter);
@@ -409,7 +420,9 @@ export class TrainingRoomScene {
     this.materials.accentLight.color.set(theme.accent);
     this.materials.accentLight.emissive.set(theme.accent);
 
-    this.ambient.color.set(theme.ambient);
+    this.ambient.color.set(
+      new THREE.Color(theme.accent).lerp(new THREE.Color(0xffffff), 0.72),
+    );
     this.hemisphere.color.set(theme.accent);
     this.hemisphere.groundColor.set(theme.bg);
     this.keyLight.color.set(theme.keyLight);
@@ -718,17 +731,17 @@ export class TrainingRoomScene {
     );
 
     // Room lighting reacts to the projection state (cinema dimming).
-    const cinemaTarget = this.lightMode === 'cinema' || isOn ? 0.28 : 0.62;
+    const cinemaTarget = this.lightMode === 'cinema' || isOn ? 0.95 : 1.5;
     this.ambient.intensity = THREE.MathUtils.damp(this.ambient.intensity, cinemaTarget, 2.4, dt);
     this.hemisphere.intensity = THREE.MathUtils.damp(
       this.hemisphere.intensity,
-      isOn ? 0.42 : 0.66,
+      isOn ? 0.95 : 1.25,
       2.4,
       dt,
     );
     this.keyLight.intensity = THREE.MathUtils.damp(
       this.keyLight.intensity,
-      isOn ? 30 : 58,
+      isOn ? 78 : 120,
       2.2,
       dt,
     );
