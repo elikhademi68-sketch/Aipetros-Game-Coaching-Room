@@ -355,9 +355,15 @@ export class TrainingRoomScene {
 
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.setSize(width, height, false);
+
+    // The horizontal field of view is kept constant on every screen, so a phone,
+    // a tablet and a desktop all show the same width of the studio; the vertical
+    // field follows from the viewport's aspect ratio and fills it edge to edge.
+    const horizontalFov = THREE.MathUtils.degToRad(42);
     this.camera.aspect = aspect;
-    // Portrait phones need a wider vertical FOV to hold the three stations.
-    this.camera.fov = aspect < 0.85 ? 74 : 48;
+    this.camera.fov = THREE.MathUtils.radToDeg(
+      2 * Math.atan(Math.tan(horizontalFov / 2) / Math.max(0.2, aspect)),
+    );
     this.camera.updateProjectionMatrix();
     this.applyPose(1);
   }
@@ -682,12 +688,8 @@ export class TrainingRoomScene {
     const position = this.cameraFrom.position.clone().lerp(this.cameraTo.position, t);
     const target = this.cameraFrom.target.clone().lerp(this.cameraTo.target, t);
 
-    // Portrait framing pulls the camera slightly back from the focal object.
-    if (this.camera.aspect < 0.85) {
-      const dir = position.clone().sub(target);
-      position.copy(target).add(dir.multiplyScalar(1.16));
-    }
-
+    // The pose is identical on every screen; only the vertical field of view
+    // follows the viewport, so nothing is re-composed per device.
     this.camera.position.copy(clampToRoom(position));
     this.lookAt.copy(target);
     this.camera.lookAt(target);
