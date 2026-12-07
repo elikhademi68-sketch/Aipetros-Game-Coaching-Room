@@ -419,6 +419,7 @@ export class TrainingRoomScene {
       material.map = posterTexture(genre, index);
       material.emissive.set(theme.accent);
       material.needsUpdate = true;
+      this.loadPosterPhoto(material, index);
     });
 
     this.paintScreen(true);
@@ -451,16 +452,32 @@ export class TrainingRoomScene {
         roughness: 0.82,
         metalness: 0.04,
         emissive: new THREE.Color(GENRE_THEMES[this.genre].accent),
-        emissiveIntensity: 0.08,
+        emissiveIntensity: 0.04,
       });
       this.posterMaterials.push(faceMaterial);
       this.disposables.push(faceMaterial);
+      this.loadPosterPhoto(faceMaterial, index);
 
       const face = new THREE.Mesh(new THREE.PlaneGeometry(1.04, 1.54), faceMaterial);
       face.position.z = 0.012;
       group.add(face);
 
       this.scene.add(group);
+    });
+  }
+
+  /** Swap a frame's procedural print for the genre's real game art. */
+  private loadPosterPhoto(material: THREE.MeshStandardMaterial, index: number): void {
+    const urls = GENRE_THEMES[this.genre].posterUrls;
+    if (!urls.length) return;
+    const url = urls[index % urls.length];
+    const genre = this.genre;
+    new THREE.TextureLoader().load(url, (texture) => {
+      if (this.disposed || this.genre !== genre) return;
+      texture.colorSpace = THREE.SRGBColorSpace;
+      texture.anisotropy = 4;
+      material.map = texture;
+      material.needsUpdate = true;
     });
   }
 

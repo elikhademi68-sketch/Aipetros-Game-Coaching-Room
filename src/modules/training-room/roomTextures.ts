@@ -155,6 +155,40 @@ export interface RoomMaterialSet {
   screenFrame: THREE.MeshStandardMaterial;
 }
 
+/** Warm cream plaster — the studio's light architectural wall. */
+export function creamWallTexture(): THREE.Texture {
+  if (cache.has('cream-wall')) return cache.get('cream-wall')!;
+  const size = 512;
+  const { canvas, ctx } = canvasOf(size);
+  ctx.fillStyle = '#f6f1e4';
+  ctx.fillRect(0, 0, size, size);
+
+  // Soft plaster mottling.
+  for (let i = 0; i < 2400; i += 1) {
+    const a = 0.01 + Math.random() * 0.035;
+    ctx.fillStyle = Math.random() > 0.5 ? `rgba(255,255,255,${a})` : `rgba(120,110,92,${a})`;
+    ctx.fillRect(Math.random() * size, Math.random() * size, 2.2, 2.2);
+  }
+
+  // Faint architectural panel joints.
+  ctx.strokeStyle = 'rgba(120,110,92,0.12)';
+  ctx.lineWidth = 1.4;
+  for (let x = 0; x <= size; x += 128) {
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, size);
+    ctx.stroke();
+  }
+  for (let y = 0; y <= size; y += 170) {
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(size, y);
+    ctx.stroke();
+  }
+
+  return finish('cream-wall', canvas, [2, 2], true);
+}
+
 /** Premium material palette: glass, brushed aluminium, dark architecture. */
 export function buildMaterials(): RoomMaterialSet {
   const brushed = brushedRoughness();
@@ -167,10 +201,10 @@ export function buildMaterials(): RoomMaterialSet {
       metalness: 0.22,
     }),
     wall: new THREE.MeshStandardMaterial({
-      color: 0x1b212a,
-      map: wallTexture(),
-      roughness: 0.78,
-      metalness: 0.08,
+      color: 0xf6f1e4,
+      map: creamWallTexture(),
+      roughness: 0.74,
+      metalness: 0.04,
     }),
     ceiling: new THREE.MeshStandardMaterial({
       color: 0x141a22,
